@@ -86,6 +86,7 @@ export class GameEngine {
 
     this.camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 260);
     this.camera.position.set(0, 8, 26);
+    this.applyResponsiveCamera();
 
     this.hemiLight = new THREE.HemisphereLight(0xfffbeb, 0x6ee7b7, 0.95);
     this.scene.add(this.hemiLight);
@@ -276,6 +277,7 @@ export class GameEngine {
     this.hud.updateEquipped(this.save, 0, 0, false);
 
     window.addEventListener('resize', () => this.onResize());
+    window.addEventListener('orientationchange', () => setTimeout(() => this.onResize(), 180));
     this.animate();
   }
 
@@ -599,6 +601,8 @@ export class GameEngine {
     const weatherBtn = document.getElementById('weather-pill')!;
     const cancelRaceBtn = document.getElementById('btn-cancel-race')!;
     const toggleTouchBtn = document.getElementById('btn-toggle-touch')!;
+    const actionPromptEl = document.getElementById('action-prompt')!;
+    const secondaryPromptEl = document.getElementById('secondary-prompt')!;
     const muteBtn = document.getElementById('btn-mute')!;
     const helpBtn = document.getElementById('btn-help')!;
     const closeHelpBtn = document.getElementById('btn-close-help')!;
@@ -708,6 +712,16 @@ export class GameEngine {
     toggleTouchBtn.addEventListener('click', () => {
       toggleTouchBtn.blur();
       document.getElementById('touch-controls')?.classList.toggle('hidden');
+    });
+
+    actionPromptEl.addEventListener('click', () => {
+      if (!this.started || this.input.isModalOpen()) return;
+      this.input.onInteract?.();
+    });
+
+    secondaryPromptEl.addEventListener('click', () => {
+      if (!this.started || this.input.isModalOpen()) return;
+      this.input.onSecondaryAction?.();
     });
 
     muteBtn.addEventListener('click', () => {
@@ -895,9 +909,18 @@ export class GameEngine {
     this.hud.updateTimeOfDay(phase);
   }
 
-  private onResize(): void {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+  private applyResponsiveCamera(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const aspect = w / Math.max(1, h);
+    this.camera.aspect = aspect;
+    // Widen FOV cleanly on portrait phones so the SD character & town aren't cropped!
+    this.camera.fov = aspect < 0.85 ? 68 : aspect < 1.15 ? 60 : 54;
     this.camera.updateProjectionMatrix();
+  }
+
+  private onResize(): void {
+    this.applyResponsiveCamera();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
