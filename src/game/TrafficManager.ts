@@ -111,27 +111,13 @@ export class TrafficManager {
     return { pos: new THREE.Vector3(x, 0.16, z), yaw };
   }
 
-  update(dt: number, allStoppedBySign: boolean, playerPos: THREE.Vector3 | null, timeScale = 1): void {
+  update(dt: number, allStoppedBySign: boolean, _playerPos: THREE.Vector3 | null, timeScale = 1): void {
     const scaledDt = dt * timeScale;
     for (const car of this.cars) {
       const half = car.lane === 'outer' ? this.outerHalf : this.innerHalf;
       const cw = car.lane === 'outer';
 
-      let targetSpeed = allStoppedBySign ? 0 : car.speed;
-
-      // Polite gentle slow-down if player is right in front of car (unless moving fast)
-      if (!allStoppedBySign && playerPos) {
-        const dist = car.position.distanceTo(playerPos);
-        if (dist < 4.5) {
-          const fwdX = Math.sin(car.yaw);
-          const fwdZ = Math.cos(car.yaw);
-          const toPx = playerPos.x - car.position.x;
-          const toPz = playerPos.z - car.position.z;
-          if (fwdX * toPx + fwdZ * toPz > 1.2) {
-            targetSpeed = car.speed * 0.25;
-          }
-        }
-      }
+      const targetSpeed = allStoppedBySign ? 0 : car.speed;
 
       car.currentSpeed = THREE.MathUtils.lerp(car.currentSpeed, targetSpeed, Math.min(1, dt * 6));
       car.progress = (car.progress + car.currentSpeed * scaledDt) % 1;
@@ -147,13 +133,17 @@ export class TrafficManager {
     }
   }
 
-  checkCarBump(pos: THREE.Vector3, radius = 1.65): THREE.Vector3 | null {
+  checkCarBump(pos: THREE.Vector3, radius = 1.25): THREE.Vector3 | null {
     for (const car of this.cars) {
-      if (car.currentSpeed < 0.008) continue;
+      if (car.currentSpeed < 0.01) continue;
       const dx = pos.x - car.position.x;
       const dz = pos.z - car.position.z;
-      if (Math.hypot(dx, dz) < radius + 1.4) {
-        return new THREE.Vector3(dx, 0, dz).normalize();
+      const dist = Math.hypot(dx, dz);
+      if (dist < radius + 1.55) {
+        // Push away combining car travel direction + lateral deflection so victim flies off the road!
+        const fwd = new THREE.Vector3(Math.sin(car.yaw), 0, Math.cos(car.yaw));
+        const away = dist > 0.05 ? new THREE.Vector3(dx / dist, 0, dz / dist) : new THREE.Vector3(1, 0, 0);
+        return away.multiplyScalar(1.3).addScaledVector(fwd, 0.7).normalize();
       }
     }
     return null;

@@ -992,7 +992,39 @@ export class GameEngine {
       const stopTraffic = this.player.stopSignActiveTimer > 0 || this.player.activeForm === 'gravity';
       this.traffic.update(dt, stopTraffic, this.player.position, trafficTimeScale);
 
-      this.npcs.update(dt, this.player.position, this.world.colliders, this.world.worldHalfSize, this.audio);
+      // Check car collision with player (when not escorting crosswalk, which has its own gentle bump)
+      if (!stopTraffic && !this.missions.activeEscort && this.player.carHitCooldown <= 0) {
+        const carBump = this.traffic.checkCarBump(this.player.position, 1.0);
+        if (carBump && this.player.applyCarHit(carBump, this.particles, this.audio)) {
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.5);
+          this.hitStopTimer = Math.max(this.hitStopTimer, 0.04);
+          // Penalty: lose 25 points (medical bill) + drop carried wallet if holding one!
+          this.save.data.points -= 25;
+          this.save.save();
+          this.onScoreUpdated();
+
+          let dropNote = '';
+          if (this.missions.carriedWallets > 0) {
+            const dropped = this.missions.dropCarriedWallet(this.player);
+            if (dropped) {
+              this.mp.broadcastWalletDropped(dropped);
+              dropNote = ' และกระเป๋าเงินหลุดตกพื้น!';
+            }
+          }
+          this.particles.spawnFloatingText(this.player.position, '🚗 โครม! -25 ⭐ -35 พลัง', 'bad');
+          this.hud.showToast(`🚗 โดนรถชนกระเด็น! เสียค่ารักษา -25 ⭐ & พลังวิ่งลด${dropNote}`, 'bad');
+        }
+      }
+
+      this.npcs.update(
+        dt,
+        this.player.position,
+        this.world.colliders,
+        this.world.worldHalfSize,
+        this.audio,
+        this.traffic,
+        this.particles
+      );
       this.missions.update(dt, this.player, this.traffic, this.world.colliders);
       this.race.update(dt, this.player.position, this.save, this.audio, this.particles);
       this.mp.update(

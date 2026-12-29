@@ -4,6 +4,7 @@ import { BoxCollider } from './types';
 import { collidesWithBoxes, lerpAngle } from './PlayerController';
 import { ParticleSystem } from './ParticleSystem';
 import { AudioManager } from './AudioManager';
+import { TrafficManager } from './TrafficManager';
 
 export interface SpeechBubble {
   id: string;
@@ -18,6 +19,7 @@ interface CivilianNpc {
   rig: SDCharacterRig;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
+  velY: number;
   yaw: number;
   target: THREE.Vector3;
   waitTimer: number;
@@ -80,6 +82,7 @@ export class NpcManager {
         rig,
         position: start,
         velocity: new THREE.Vector3(),
+        velY: 0,
         yaw: Math.random() * Math.PI * 2,
         target: safeSpots[(i + 3) % safeSpots.length].clone(),
         waitTimer: Math.random() * 2,
@@ -210,7 +213,9 @@ export class NpcManager {
     playerPos: THREE.Vector3,
     colliders: BoxCollider[],
     worldHalfSize: number,
-    audio: AudioManager
+    audio: AudioManager,
+    traffic?: TrafficManager,
+    particles?: ParticleSystem
   ): void {
     // Decay speech bubbles
     for (let i = this.speeches.length - 1; i >= 0; i--) {
@@ -238,9 +243,34 @@ export class NpcManager {
     for (const civ of this.civilians) {
       if (civ.hitCooldown > 0) civ.hitCooldown -= dt;
 
+      // Vertical bounce physics (e.g. when launched by a car!)
+      if (civ.position.y > 0 || civ.velY > 0) {
+        civ.velY -= 24 * dt;
+        civ.position.y = Math.max(0, civ.position.y + civ.velY * dt);
+        if (civ.position.y === 0) civ.velY = 0;
+      }
+
+      // Check cartoon car collision for civilians!
+      if (traffic && civ.hitCooldown <= 0 && civ.dizzyTimer <= 0) {
+        const bump = traffic.checkCarBump(civ.position, 0.95);
+        if (bump) {
+          civ.hitCooldown = 1.8;
+          civ.dizzyTimer = 1.9;
+          civ.velocity.copy(bump).multiplyScalar(14);
+          civ.velY = 8.4;
+          civ.rig.setMood('dizzy');
+          civ.rig.setDizzy(true);
+          if (civ.rig.umbrella) civ.rig.umbrella.visible = false;
+          this.addSpeech(civ.id, civ.position, 'อุ๊ย! โดนรถชน! ดาวขึ้นเลย!', 'danger', 2.6);
+          particles?.spawnHitBurst(civ.position.clone().add(new THREE.Vector3(0, 1.3, 0)), true);
+          if (civ.position.distanceTo(playerPos) < 28) {
+            audio.playCarHorn();
+          }
+        }
+      }
+
       if (civ.dizzyTimer > 0) {
         civ.dizzyTimer -= dt;
-        // Slide from knockback
         const nx = civ.position.x + civ.velocity.x * dt;
         const nz = civ.position.z + civ.velocity.z * dt;
         if (!collidesWithBoxes(nx, civ.position.z, 0.5, colliders)) civ.position.x = nx;
@@ -249,10 +279,10 @@ export class NpcManager {
         civ.position.x = Math.max(-limit, Math.min(limit, civ.position.x));
         civ.position.z = Math.max(-limit, Math.min(limit, civ.position.z));
         civ.rig.root.position.copy(civ.position);
-        civ.rig.animate(dt, 0, false, 0, true);
+        civ.rig.animate(dt, 0, civ.position.y > 0.1, 0, true);
         if (civ.dizzyTimer <= 0) {
           civ.rig.setDizzy(false);
-          civ.rig.setMood('angry');
+          civ.rig.setMood(civ.fleeTimer > 0 ? 'angry' : 'happy');
         }
         continue;
       }

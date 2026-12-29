@@ -52,8 +52,9 @@ export class PlayerController {
   dashCooldown = 0;
   private dashHitFired = false;
 
-  // Boss Slam Knockback / Stun
+  // Boss Slam / PvP / Car Knockback
   dizzyTimer = 0;
+  carHitCooldown = 0;
 
   // Skateboard & Ramp Stunts
   onSkateboard = false;
@@ -276,6 +277,35 @@ export class PlayerController {
     audio.playPunchHit(comboStep === 3, comboStep);
   }
 
+  applyCarHit(
+    knockDir: THREE.Vector3,
+    particles: ParticleSystem,
+    audio: AudioManager
+  ): boolean {
+    if (this.carHitCooldown > 0 || this.position.y > 1.55) return false;
+    this.carHitCooldown = 2.2;
+
+    if (this.activeForm === 'hulk') {
+      particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 1.2, 0)), false);
+      particles.spawnFloatingText(this.position, '💚 เมก้าสแมชชนรถไม่สะทกสะท้าน!', 'good');
+      audio.playCarHorn();
+      return false;
+    }
+
+    this.dizzyTimer = Math.max(this.dizzyTimer, 1.25);
+    this.stamina = Math.max(0, this.stamina - 35);
+    this.velocity.x = knockDir.x * 15.5;
+    this.velocity.z = knockDir.z * 15.5;
+    this.velocity.y = 10.2;
+    this.isGrounded = false;
+    this.airFlipAngle = Math.PI * 2;
+    this.rig.setMood('dizzy');
+    this.rig.setDizzy(true);
+    particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 1.3, 0)), true);
+    audio.playCarHorn();
+    return true;
+  }
+
   applyBossKnockback(fromPos: THREE.Vector3, particles: ParticleSystem, audio: AudioManager): void {
     // Mega Smash (Hulk) has SUPER ARMOR — immune to boss knockback!
     if (this.activeForm === 'hulk') {
@@ -367,6 +397,7 @@ export class PlayerController {
     if (this.stopSignCooldown > 0) this.stopSignCooldown = Math.max(0, this.stopSignCooldown - dt);
     if (this.smokeBombCooldown > 0) this.smokeBombCooldown = Math.max(0, this.smokeBombCooldown - dt);
     if (this.adrenalineTimer > 0) this.adrenalineTimer = Math.max(0, this.adrenalineTimer - dt);
+    if (this.carHitCooldown > 0) this.carHitCooldown = Math.max(0, this.carHitCooldown - dt);
     if (this.stopSignActiveTimer > 0) {
       this.stopSignActiveTimer = Math.max(0, this.stopSignActiveTimer - dt);
       if (this.stopSignActiveTimer === 0 && this.rig.stopSignProp) {

@@ -182,4 +182,13 @@ export class AudioManager {
     this.playTone(720, 0.1, 'triangle', 0.11);
     this.playTone(900, 0.12, 'triangle', 0.11, undefined, 0.11);
   }
+
+  playCarHorn(): void {
+    // Cartoon double car honk ("Beep-Beep!") + crash thud
+    this.playTone(392, 0.11, 'sawtooth', 0.12);
+    this.playTone(493.88, 0.11, 'sawtooth', 0.1);
+    this.playTone(392, 0.16, 'sawtooth', 0.12, undefined, 0.13);
+    this.playTone(493.88, 0.16, 'sawtooth', 0.1, undefined, 0.13);
+    this.playTone(130, 0.2, 'triangle', 0.18, 50);
+  }
 }

@@ -1129,7 +1129,7 @@ export class MissionManager {
 
     const dragonSlow = this.save.data.equippedPet === 'mini_dragon' ? 0.8 : 1.0;
     this.updateBoss(dt, player, colliders, dragonSlow);
-    this.updateThief(dt, player, colliders, dragonSlow);
+    this.updateThief(dt, player, colliders, dragonSlow, traffic);
     this.updateCrosswalks(dt, player, traffic);
   }
 
@@ -1250,7 +1250,13 @@ export class MissionManager {
     b.rig.animate(dt, speed / 7.5, b.position.y > 0.1, 0, false);
   }
 
-  private updateThief(dt: number, player: PlayerController, colliders: BoxCollider[], slowMult: number): void {
+  private updateThief(
+    dt: number,
+    player: PlayerController,
+    colliders: BoxCollider[],
+    slowMult: number,
+    traffic: TrafficManager
+  ): void {
     const t = this.thief;
     if (!t) return;
     if (t.hitCooldown > 0) t.hitCooldown -= dt;
@@ -1259,6 +1265,31 @@ export class MissionManager {
       t.velY -= 24 * dt;
       t.position.y = Math.max(0, t.position.y + t.velY * dt);
       if (t.position.y === 0) t.velY = 0;
+    }
+
+    // Cartoon car collision for fleeing Thief!
+    if (!t.knockedOut && t.hitCooldown <= 0 && t.position.y < 1.2) {
+      const carBump = traffic.checkCarBump(t.position, 0.95);
+      if (carBump) {
+        t.hitCooldown = 1.6;
+        t.stunTimer = 1.3;
+        t.hp = Math.max(0, t.hp - 2);
+        t.velocity.copy(carBump).multiplyScalar(14);
+        t.velY = 9.0;
+        this.particles.spawnHitBurst(t.position.clone().add(new THREE.Vector3(0, 1.3, 0)), true);
+        this.particles.spawnFloatingText(t.position, '🚗 โครม! โจรโดนรถชน -2 HP', 'pow');
+        this.audio.playCarHorn();
+        if (t.hp <= 0) {
+          t.knockedOut = true;
+          t.koTimer = 14;
+          t.rig.setMood('dizzy');
+          t.rig.setDizzy(true);
+          this.npcs.addSpeech('thief_speech', t.position, 'โอ๊ย! โดนรถชนสลบเลย!', 'good', 3.5);
+          this.cb.onToast('🚗 ฮ่าๆ โจรวิ่งตัดหน้ารถโดนชนสลบ! รีบไปกด [E] จับเลย!', 'good');
+        } else {
+          this.npcs.addSpeech('thief_speech', t.position, 'อ๊าก! รถเบรกไม่ทัน!', 'danger', 2.0);
+        }
+      }
     }
 
     const limit = this.world.worldHalfSize - 2.5;
