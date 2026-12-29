@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ดีจังทาวน์ (DeeJang Town) — 3D SD Open World เกมทำความดี</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;700;800&family=Mali:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="game-root">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Floating 3D-to-2D World Labels & Popups -->
+      <div id="world-overlay"></div>
+
+      <!-- HUD Overlay -->
+      <div id="hud" class="hidden">
+        <!-- Top-Left: Score, Rank, Stamina, Status -->
+        <div class="hud-top-left">
+          <div class="score-card">
+            <div class="score-header">
+              <span class="star-badge">⭐</span>
+              <div>
+                <div class="score-label">แต้มความดี (เงิน)</div>
+                <div id="karma-points" class="score-value">0</div>
+              </div>
+              <div class="env-pills">
+                <div id="time-pill" class="time-pill" title="ช่วงเวลาในเมือง">☀️ กลางวัน</div>
+                <button id="weather-pill" class="weather-pill" title="คลิกเพื่อเปลี่ยนสภาพอากาศ">☀️ แดดใส</button>
+              </div>
+            </div>
+            <div class="rank-row">
+              <span id="rank-icon">🙂</span>
+              <span id="rank-name">พลเมืองฝึกหัด</span>
+              <span id="reputation-value" class="rep-pill">ชื่อเสียง 0</span>
+            </div>
+            <div class="stamina-wrap">
+              <span class="stamina-label">⚡ พลังวิ่ง</span>
+              <div class="stamina-track">
+                <div id="stamina-fill" class="stamina-fill"></div>
+              </div>
+            </div>
+            <div id="streak-wrap" class="streak-wrap hidden">
+              <div class="streak-row">
+                <span id="streak-label">🔥 คอมโบความดี x1.5</span>
+                <span id="streak-count" class="streak-badge">2 ต่อเนื่อง</span>
+              </div>
+              <div class="streak-track">
+                <div id="streak-fill" class="streak-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="carry-banner" class="carry-banner hidden">
+            <span id="carry-icon">💰</span>
+            <div class="carry-text">
+              <div id="carry-title">ถือกระเป๋าเงินอยู่!</div>
+              <div id="carry-sub">นำไปส่งที่ป้อมตำรวจ [E] หรือแอบฮุบ [Q]</div>
+            </div>
+          </div>
+
+          <div id="wanted-banner" class="wanted-banner hidden">
+            <span>🚨</span>
+            <div>
+              <div class="wanted-title">ตำรวจกำลังไล่ตักเตือน!</div>
+              <div id="wanted-sub">วิ่งหนีให้พ้น หรือเตรียมเสียค่าปรับ</div>
+            </div>
+          </div>
+
+          <div id="equipped-bar" class="equipped-bar"></div>
+
+          <!-- Endless Mission Board -->
+          <div class="quest-board">
+            <div class="quest-board-title">📋 ภารกิจต่อเนื่อง <span id="quest-done-count">0</span></div>
+            <div id="quest-list" class="quest-list"></div>
+          </div>
+        </div>
+
+        <!-- Top-Center: Active Mission / Boss Thief HP / Event Toast -->
+        <div class="hud-top-center">
+          <div id="event-banner" class="event-banner">
+            <span id="event-banner-icon">✨</span>
+            <span id="event-banner-text">อีเวนต์พิเศษถัดไปใน 35 วิ</span>
+          </div>
+          <div id="race-hud" class="race-hud hidden">
+            <span id="race-rings">🏁 0 / 12</span>
+            <span id="race-timer" class="race-timer">0.00 วิ</span>
+            <button id="btn-cancel-race" class="race-cancel-btn">ยกเลิก</button>
+          </div>
+          <div id="boss-hp-panel" class="boss-hp-panel hidden">
+            <div id="boss-hp-title" class="boss-hp-title">🎩 BOSS จอมโจรหน้ากากทักซิโด้ — หลบวงแดงแล้วต่อยคอมโบ!</div>
+            <div class="boss-hp-track">
+              <div id="boss-hp-fill" class="boss-hp-fill"></div>
+            </div>
+          </div>
+          <div id="toast-container" class="toast-container"></div>
+          <div id="thief-hp-panel" class="thief-hp-panel hidden">
+            <div class="thief-hp-title">🦹‍♂️ โจรวิ่งราว — ต่อยคอมโบ 3 จังหวะให้สลบแล้วกด [E] จับ!</div>
+            <div class="thief-hp-track">
+              <div id="thief-hp-fill" class="thief-hp-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top-Right: Minimap & Quick Buttons -->
+        <div class="hud-top-right">
+          <div class="minimap-shell">
+            <canvas id="minimap-canvas" width="168" height="168"></canvas>
+            <div class="minimap-legend">
+              <span><i class="dot dot-police"></i>ตำรวจ</span>
+              <span><i class="dot dot-shop"></i>ร้าน</span>
+              <span><i class="dot dot-money"></i>เงิน</span>
+              <span><i class="dot dot-thief"></i>โจร</span>
+              <span><i class="dot dot-cross"></i>ข้ามถนน</span>
+            </div>
+          </div>
+          <div class="quick-actions">
+            <button id="btn-shop" class="pill-btn pill-shop" title="เปิดร้าน Hero Shop (B)">
+              🏪 ร้าน [B]
+            </button>
+            <button id="btn-gacha" class="pill-btn pill-gacha" title="ตู้กาชาปอง & สัตว์เลี้ยง (G)">
+              🎰 กาชา [G]
+            </button>
+            <button id="btn-ach" class="pill-btn pill-ach" title="ถ้วยรางวัล & สถิติ (H)">
+              🏆 <span id="btn-ach-count">0/14</span>
+            </button>
+            <button id="btn-mute" class="pill-btn pill-mute" title="เปิด/ปิดเสียง">
+              🔊
+            </button>
+            <button id="btn-help" class="pill-btn pill-help" title="วิธีเล่น">
+              ❔
+            </button>
+          </div>
+          <!-- Live Multiplayer Room Leaderboard -->
+          <div id="mp-board" class="mp-board">
+            <div class="mp-board-head">
+              <span id="mp-status">⚪ ออฟไลน์</span>
+              <span id="mp-room-pill" class="mp-room-pill">ห้อง TOWN1</span>
+            </div>
+            <div id="mp-leaderboard" class="mp-leaderboard"></div>
+          </div>
+        </div>
+
+        <!-- Bottom-Right: Quick Chat & 3D Speech Bubbles -->
+        <div class="chat-dock">
+          <div class="chat-quick-row">
+            <button class="chat-chip" data-msg="ช่วยตีบอสหน่อย! 🎩">🎩 ช่วยตีบอส!</button>
+            <button class="chat-chip" data-msg="อย่าแย่งเงินฉันนะ! 💰">💰 อย่าแย่งเงิน!</button>
+            <button class="chat-chip" data-msg="มาดวลหมัดกัน! 🥊">🥊 ดวลหมัด!</button>
+          </div>
+          <div class="chat-input-row">
+            <input id="chat-input" class="chat-input" type="text" maxlength="55" placeholder="💬 กด Enter พิมพ์แชทบนหัว..." />
+            <button id="btn-chat-send" class="chat-send-btn">ส่ง</button>
+          </div>
+        </div>
+
+        <!-- Bottom-Left: 4-Form Hero Transformation Selector & Fever Gauge -->
+        <div id="hero-form-dock" class="hero-form-dock">
+          <div class="fever-header">
+            <span id="fever-title">⚡ เกจแปลงร่างฮีโร่</span>
+            <span id="fever-pct" class="fever-pct">55%</span>
+          </div>
+          <div class="fever-track">
+            <div id="fever-fill" class="fever-fill"></div>
+          </div>
+          <div id="form-selector" class="form-selector"></div>
+          <button id="btn-transform" class="transform-btn" disabled>⚡ เก็บเกจให้เต็ม 100% เพื่อแปลงร่าง [V]</button>
+        </div>
+
+        <!-- Bottom-Center: Interactive Action Prompt & Active Item Cooldown -->
+        <div class="hud-bottom-center">
+          <div id="action-prompt" class="action-prompt hidden">
+            <span id="prompt-key" class="keycap">E</span>
+            <span id="prompt-text">โต้ตอบ</span>
+          </div>
+          <div id="secondary-prompt" class="action-prompt secondary hidden">
+            <span id="secondary-key" class="keycap keycap-bad">Q</span>
+            <span id="secondary-text">แอบฮุบเงิน (-60 ⭐)</span>
+          </div>
+          <div class="controls-strip">
+            <span><b>WASD</b> เดิน</span>
+            <span><b>คลิกซ้าย/F</b> ต่อยคอมโบ</span>
+            <span><b>C</b> พุ่งสกัด</span>
+            <span><b>E</b> โต้ตอบ</span>
+            <span><b>1-5 / V</b> แปลงร่าง</span>
+            <span><b>T</b> สเก็ต</span>
+            <span><b>Z</b> ทักทาย</span>
+            <span><b>X</b> ควัน</span>
+          </div>
+        </div>
+
+        <!-- Mobile Touch Controls (auto-shown on touchscreens, or toggled in Help) -->
+        <div id="touch-controls" class="touch-controls hidden">
+          <div id="touch-joy-zone" class="touch-joy-zone">
+            <div id="touch-joy-knob" class="touch-joy-knob"></div>
+          </div>
+          <div class="touch-buttons">
+            <button id="touch-punch" class="t-btn t-punch">🥊</button>
+            <button id="touch-jump" class="t-btn t-jump">⬆️</button>
+            <button id="touch-interact" class="t-btn t-e">E</button>
+            <button id="touch-dash" class="t-btn t-dash">💨</button>
+            <button id="touch-skate" class="t-btn t-skate">🛹</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Shop Modal (3 Tabs: Gadgets / Skills / Town Upgrades) -->
+      <div id="shop-modal" class="modal-backdrop hidden">
+        <div class="modal-card shop-card">
+          <div class="modal-header">
+            <div>
+              <h2>🏪 ร้าน Hero Shop — อุปกรณ์ สกิล & พัฒนาเมือง</h2>
+              <p>ใช้แต้มความดีอัปเกรดตัวเองและสร้างเมืองดีจังทาวน์ให้ยิ่งใหญ่ขึ้น!</p>
+            </div>
+            <div class="shop-balance">⭐ <span id="shop-points">0</span></div>
+            <button id="btn-close-shop" class="close-btn">✕</button>
+          </div>
+          <div class="shop-tabs">
+            <button class="shop-tab-btn active" data-tab="items">🎒 อุปกรณ์ฮีโร่</button>
+            <button class="shop-tab-btn" data-tab="skills">⬆️ อัปเกรดสกิล Lv.1-10</button>
+            <button class="shop-tab-btn" data-tab="town">🎡 พัฒนาเมือง Lv.1-5</button>
+            <button class="shop-tab-btn bm-tab" data-tab="blackmarket">🕶️ ตลาดมืด</button>
+          </div>
+          <div id="shop-price-note" class="shop-price-note hidden"></div>
+          <div id="shop-grid" class="shop-grid"></div>
+        </div>
+      </div>
+
+      <!-- Gacha & Wardrobe Modal -->
+      <div id="gacha-modal" class="modal-backdrop hidden">
+        <div class="modal-card gacha-card">
+          <div class="modal-header">
+            <div>
+              <h2>🎰 ตู้กาชาปอง & ตู้แต่งตัว / สัตว์เลี้ยงคู่ใจ</h2>
+              <p id="gacha-collection-count">สะสมแล้ว 0 / 12</p>
+            </div>
+            <div class="shop-balance">⭐ <span id="gacha-points">0</span></div>
+            <button id="btn-close-gacha" class="close-btn">✕</button>
+          </div>
+          <div class="gacha-banner">
+            <div>
+              <div class="gacha-banner-title">ลุ้นหมวกแฟชั่น & สัตว์เลี้ยงเดินตามมีสกิลช่วยเล่น!</div>
+              <div class="gacha-banner-sub">สุ่มได้ซ้ำคืน +40 ⭐ และ +15% เกจแปลงร่างทันที</div>
+            </div>
+            <button id="btn-spin-gacha" class="spin-btn">🎰 หมุนกาชา 100 ⭐</button>
+          </div>
+          <div id="gacha-result" class="gacha-result hidden"></div>
+          <div id="wardrobe-grid" class="wardrobe-grid"></div>
+        </div>
+      </div>
+
+      <!-- Achievements & Stats Modal -->
+      <div id="ach-modal" class="modal-backdrop hidden">
+        <div class="modal-card ach-card">
+          <div class="modal-header">
+            <div>
+              <h2>🏆 ถ้วยรางวัลความดี & สถิติฮีโร่</h2>
+              <p id="ach-count">ปลดล็อกแล้ว 0 / 14 ถ้วยรางวัล</p>
+            </div>
+            <button id="btn-close-ach" class="close-btn">✕</button>
+          </div>
+          <div id="ach-stats-bar" class="ach-stats-bar"></div>
+          <div id="ach-grid" class="ach-grid"></div>
+        </div>
+      </div>
+
+      <!-- Help Modal -->
+      <div id="help-modal" class="modal-backdrop hidden">
+        <div class="modal-card help-card">
+          <div class="modal-header">
+            <div>
+              <h2>📖 คู่มือพลเมืองดีจังทาวน์</h2>
+              <p>สำรวจเมือง 3D Open World ทำความดีเก็บแต้ม หรือจะลองป่วนดูก็ได้!</p>
+            </div>
+            <button id="btn-close-help" class="close-btn">✕</button>
+          </div>
+          <div class="help-body">
+            <div class="help-section">
+              <h3>🌟 มินิเกมทำความดี & อีเวนต์พิเศษ (แต้มบวก +)</h3>
+              <ul>
+                <li><b>🎩 อีเวนต์บอสจอมโจร (+400 ⭐):</b> บอสชุดสูทพร้อมท่ากระโดดทุบพื้น! หลบวงเตือนสีแดงแล้วต่อยคอมโบ 3 จังหวะ (หมัด 3 เสยปลิว!) หรือกด <b>C</b> พุ่งสกัด พอสลบกด <b>E</b> จับกุม</li>
+                <li><b>🔥 คอมโบความดี (สูงสุด x3.0):</b> ทำความดีต่อเนื่องไม่ขาดช่วง แต้มคูณสูงสุด 3 เท่า! (ตอนกลางคืนได้โบนัสเพิ่มอีก +20% 🌙)</li>
+                <li><b>🐱 ช่วยลูกแมวหลงทาง (+110 ⭐):</b> กระโดดไปอุ้มลูกแมวที่ติดบนที่สูงแล้วพากลับไปส่งเจ้าของ</li>
+                <li><b>💰 เก็บเงินคืนตำรวจ (+80 ⭐):</b> เก็บกระเป๋าเงินส่งป้อมตำรวจ (หรือกด <b>Q</b> แอบฮุบเอง -60 ⭐)</li>
+                <li><b>🦹‍♂️ วิ่งจับโจร (+150 ⭐) • 👵 พาคนข้ามถนน (+100 ⭐) • 🗑️ เก็บขยะ (+30 ⭐)</b></li>
+              </ul>
+            </div>
+            <div class="help-section">
+              <h3>😈 การทำไม่ดี (แต้มลบ -)</h3>
+              <ul>
+                <li><b>👊 ต่อยชาวบ้านธรรมดา (-40 ⭐):</b> คุณสามารถต่อยชาวบ้านที่เดินเล่นได้ทุกคน แต่คะแนนจะลดทันที และถ้าก่อกวนติดกัน คุณตำรวจจะเป่านกหวีดวิ่งไล่จับ!</li>
+              </ul>
+            </div>
+            <div class="help-section">
+              <h3>🎮 ปุ่มควบคุม</h3>
+              <p><b>WASD / ลูกศร</b> เคลื่อนที่ • <b>Shift</b> วิ่งเร็ว • <b>Space</b> กระโดด • <b>คลิกซ้าย / F</b> ต่อย • <b>E</b> โต้ตอบ • <b>R</b> ใช้ป้ายหยุดรถ • <b>B</b> เปิดร้านค้า • <b>ลากเมาส์ / คลิกขวา</b> หมุนกล้อง • <b>Scroll</b> ซูม</p>
+            </div>
+          </div>
+          <div class="help-footer">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button id="btn-reset-save" class="danger-btn">🗑️ รีเซ็ตเซฟเกม</button>
+              <button id="btn-toggle-touch" class="pill-btn pill-mute">📱 เปิด/ปิดปุ่มสัมผัส</button>
+            </div>
+            <button id="btn-resume-help" class="primary-btn">ลุยต่อเลย!</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Title / Start Overlay -->
+      <div id="start-screen" class="start-screen">
+        <div class="start-card">
+          <div class="start-badge">3D SD OPEN WORLD</div>
+          <h1 class="start-title">ดีจังทาวน์ <span>DeeJang Town</span></h1>
+          <p class="start-subtitle">
+            ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก!<br />
+            เก็บเงินคืนตำรวจ • ไล่ต่อยจับโจร • ช่วยคุณยายข้ามถนน • สะสมแต้มซื้ออุปกรณ์ฮีโร่<br />
+            <small>(หรือจะแอบต่อยชาวบ้านเล่นก็ได้นะ... แต่แต้มติดลบและตำรวจไล่นะเออ!)</small>
+          </p>
+          <div class="start-features">
+            <div class="feat-chip">🌐 Multiplayer ออนไลน์</div>
+            <div class="feat-chip">🥊 ต่อยเพื่อน & แย่งเงิน</div>
+            <div class="feat-chip">⚡ แปลงร่าง 5 สาย</div>
+            <div class="feat-chip">🎩 อีเวนต์บอส</div>
+          </div>
+          <div class="mp-join-box">
+            <label class="mp-field">
+              <span>ชื่อฮีโร่ของคุณ</span>
+              <input id="input-player-name" type="text" maxlength="16" placeholder="เช่น ฮีโร่สายฟ้า" />
+            </label>
+            <label class="mp-field">
+              <span>รหัสห้อง Multiplayer</span>
+              <input id="input-room-code" type="text" maxlength="12" value="TOWN1" placeholder="TOWN1" />
+            </label>
+          </div>
+          <button id="btn-start-game" class="start-btn">▶ เข้าเมืองดีจังทาวน์!</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

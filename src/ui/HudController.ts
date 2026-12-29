@@ -1,0 +1,515 @@
+import * as THREE from 'three';
+import {
+  ActionPromptState,
+  ActiveQuest,
+  getRankFromReputation,
+  HeroFormId,
+  MinimapBlip,
+  WeatherType,
+  WorldLabel,
+} from '../game/types';
+import { ACHIEVEMENTS } from '../game/AchievementManager';
+import { SaveManager } from '../game/SaveManager';
+import { getHeroForm, HERO_FORMS, SHOP_ITEMS } from '../game/ShopSystem';
+import { SpeechBubble } from '../game/NpcManager';
+import { EventBannerInfo } from '../game/MissionManager';
+import { LeaderboardEntry } from '../game/MultiplayerManager';
+
+export class HudController {
+  private pointsEl = document.getElementById('karma-points')!;
+  private timePillEl = document.getElementById('time-pill')!;
+  private weatherPillEl = document.getElementById('weather-pill')!;
+  private achCountBtnEl = document.getElementById('btn-ach-count')!;
+  private raceHudEl = document.getElementById('race-hud')!;
+  private raceRingsEl = document.getElementById('race-rings')!;
+  private raceTimerEl = document.getElementById('race-timer')!;
+  private rankIconEl = document.getElementById('rank-icon')!;
+  private rankNameEl = document.getElementById('rank-name')!;
+  private repEl = document.getElementById('reputation-value')!;
+  private staminaFillEl = document.getElementById('stamina-fill')!;
+  private streakWrapEl = document.getElementById('streak-wrap')!;
+  private streakLabelEl = document.getElementById('streak-label')!;
+  private streakCountEl = document.getElementById('streak-count')!;
+  private streakFillEl = document.getElementById('streak-fill')!;
+  private carryBannerEl = document.getElementById('carry-banner')!;
+  private carryIconEl = document.getElementById('carry-icon')!;
+  private carryTitleEl = document.getElementById('carry-title')!;
+  private carrySubEl = document.getElementById('carry-sub')!;
+  private wantedBannerEl = document.getElementById('wanted-banner')!;
+  private wantedSubEl = document.getElementById('wanted-sub')!;
+  private equippedBarEl = document.getElementById('equipped-bar')!;
+  private eventBannerEl = document.getElementById('event-banner')!;
+  private eventBannerIconEl = document.getElementById('event-banner-icon')!;
+  private eventBannerTextEl = document.getElementById('event-banner-text')!;
+  private bossHpPanelEl = document.getElementById('boss-hp-panel')!;
+  private bossHpTitleEl = document.getElementById('boss-hp-title')!;
+  private bossHpFillEl = document.getElementById('boss-hp-fill')!;
+  private toastContainerEl = document.getElementById('toast-container')!;
+  private thiefHpPanelEl = document.getElementById('thief-hp-panel')!;
+  private thiefHpFillEl = document.getElementById('thief-hp-fill')!;
+  private promptEl = document.getElementById('action-prompt')!;
+  private promptKeyEl = document.getElementById('prompt-key')!;
+  private promptTextEl = document.getElementById('prompt-text')!;
+  private secondaryPromptEl = document.getElementById('secondary-prompt')!;
+  private secondaryKeyEl = document.getElementById('secondary-key')!;
+  private secondaryTextEl = document.getElementById('secondary-text')!;
+  private minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
+  private minimapCtx = this.minimapCanvas.getContext('2d')!;
+  private worldOverlayEl = document.getElementById('world-overlay')!;
+  private questListEl = document.getElementById('quest-list')!;
+  private questDoneEl = document.getElementById('quest-done-count')!;
+  private formDockEl = document.getElementById('hero-form-dock')!;
+  private feverTitleEl = document.getElementById('fever-title')!;
+  private feverPctEl = document.getElementById('fever-pct')!;
+  private feverFillEl = document.getElementById('fever-fill')!;
+  private formSelectorEl = document.getElementById('form-selector')!;
+  private transformBtn = document.getElementById('btn-transform') as HTMLButtonElement;
+  private mpStatusEl = document.getElementById('mp-status')!;
+  private mpRoomPillEl = document.getElementById('mp-room-pill')!;
+  private mpLeaderboardEl = document.getElementById('mp-leaderboard')!;
+
+  private tagEls = new Map<string, HTMLDivElement>();
+  private speechEls = new Map<string, HTMLDivElement>();
+  private lastPoints = Number.NaN;
+  private formButtons = new Map<HeroFormId, HTMLButtonElement>();
+
+  initHeroForms(onSelect: (id: HeroFormId) => void, onActivate: () => void): void {
+    this.formSelectorEl.innerHTML = '';
+    for (const f of HERO_FORMS) {
+      const btn = document.createElement('button');
+      btn.className = 'form-pill';
+      btn.title = `${f.name} (${f.role}): ${f.description}`;
+      btn.innerHTML = `<span class="form-pill-icon">${f.icon}</span><span class="form-pill-key">[${f.key}]</span>`;
+      btn.addEventListener('click', () => {
+        btn.blur();
+        onSelect(f.id);
+      });
+      this.formSelectorEl.appendChild(btn);
+      this.formButtons.set(f.id, btn);
+    }
+    this.transformBtn.addEventListener('click', () => {
+      this.transformBtn.blur();
+      onActivate();
+    });
+  }
+
+  updateHeroForms(
+    selectedForm: HeroFormId,
+    activeForm: HeroFormId | null,
+    feverGauge: number,
+    formTimer: number,
+    formMaxDuration: number,
+    shadowUnlocked: boolean
+  ): void {
+    for (const [id, btn] of this.formButtons) {
+      const locked = id === 'shadow' && !shadowUnlocked;
+      btn.classList.toggle('locked', locked);
+      btn.classList.toggle('selected', !locked && id === (activeForm ?? selectedForm));
+    }
+
+    const selDef = getHeroForm(selectedForm);
+    this.formDockEl.classList.toggle('ready', !activeForm && feverGauge >= 100);
+    this.formDockEl.classList.toggle('active', activeForm !== null);
+
+    if (activeForm) {
+      const actDef = getHeroForm(activeForm);
+      this.feverTitleEl.textContent = `${actDef.icon} ร่าง ${actDef.name}`;
+      this.feverPctEl.textContent = `${Math.ceil(formTimer)} วิ`;
+      this.feverFillEl.style.width = `${Math.max(0, (formTimer / formMaxDuration) * 100)}%`;
+      this.transformBtn.textContent = `✨ กำลังใช้งานพลังพิเศษ!`;
+      this.transformBtn.disabled = true;
+    } else {
+      const pct = Math.floor(feverGauge);
+      this.feverTitleEl.textContent = `⚡ แปลงร่าง: ${selDef.icon} ${selDef.name}`;
+      this.feverPctEl.textContent = `${pct}%`;
+      this.feverFillEl.style.width = `${Math.min(100, pct)}%`;
+      if (feverGauge >= 100) {
+        this.transformBtn.textContent = `⚡ กด [V] แปลงร่าง ${selDef.icon} เลย!`;
+        this.transformBtn.disabled = false;
+      } else {
+        this.transformBtn.textContent = `ทำความดีสะสมเกจแปลงร่าง (${pct}%)`;
+        this.transformBtn.disabled = true;
+      }
+    }
+  }
+
+  updateQuests(quests: ActiveQuest[], completedTotal: number): void {
+    this.questDoneEl.textContent = `สำเร็จ ${completedTotal}`;
+    this.questListEl.innerHTML = '';
+    for (const q of quests) {
+      const row = document.createElement('div');
+      row.className = 'quest-row';
+      row.innerHTML = `
+        <span class="quest-row-icon">${q.icon}</span>
+        <div class="quest-row-main">
+          <div class="quest-row-text">${q.title}</div>
+          <div class="quest-row-meta">รางวัล +${q.reward} ⭐</div>
+        </div>
+        <span class="quest-row-prog">${q.progress}/${q.target}</span>
+      `;
+      this.questListEl.appendChild(row);
+    }
+  }
+
+  updateScore(save: SaveManager): void {
+    const pts = save.data.points;
+    this.pointsEl.textContent = pts.toLocaleString();
+    this.pointsEl.classList.toggle('negative', pts < 0);
+    if (this.lastPoints !== pts) {
+      this.lastPoints = pts;
+      this.pointsEl.classList.remove('bump');
+      void this.pointsEl.offsetWidth;
+      this.pointsEl.classList.add('bump');
+      setTimeout(() => this.pointsEl.classList.remove('bump'), 160);
+    }
+
+    const rank = getRankFromReputation(save.data.reputation);
+    this.rankIconEl.textContent = rank.icon;
+    this.rankNameEl.textContent = rank.name;
+    this.repEl.textContent = `ชื่อเสียง ${save.data.reputation >= 0 ? '+' : ''}${save.data.reputation}`;
+    this.achCountBtnEl.textContent = `${save.data.unlockedAchievements.length}/${ACHIEVEMENTS.length}`;
+  }
+
+  updateWeather(weather: WeatherType): void {
+    const labels: Record<WeatherType, string> = {
+      sunny: '☀️ แดดใส',
+      sakura: '🌸 ซากุระปลิว',
+      rain: '🌧️ ฝนตก',
+      rainbow: '🌈 สายรุ้ง!',
+    };
+    this.weatherPillEl.textContent = labels[weather];
+  }
+
+  updateRaceHud(active: boolean, currentRing: number, totalRings: number, elapsed: number): void {
+    if (!active) {
+      this.raceHudEl.classList.add('hidden');
+      return;
+    }
+    this.raceHudEl.classList.remove('hidden');
+    this.raceRingsEl.textContent = `🏁 ห่วง ${currentRing} / ${totalRings}`;
+    this.raceTimerEl.textContent = `${elapsed.toFixed(2)} วิ`;
+  }
+
+  updateMultiplayerBoard(online: boolean, room: string, count: number, entries: LeaderboardEntry[]): void {
+    this.mpStatusEl.textContent = online ? `🟢 ออนไลน์ (${count} คน)` : '⚪ ออฟไลน์';
+    this.mpRoomPillEl.textContent = `ห้อง ${room}`;
+    this.mpLeaderboardEl.innerHTML = '';
+    entries.forEach((e, idx) => {
+      const row = document.createElement('div');
+      row.className = `mp-row ${e.isSelf ? 'self' : ''} ${e.wanted ? 'wanted' : ''}`;
+      const crown = idx === 0 ? '👑 ' : e.wanted ? '🎯 ' : `${idx + 1}. `;
+      row.innerHTML = `
+        <span>${crown}${e.name}</span>
+        <span class="mp-row-pts">⭐ ${e.points.toLocaleString()}</span>
+      `;
+      this.mpLeaderboardEl.appendChild(row);
+    });
+  }
+
+  updateTimeOfDay(phase: 'day' | 'sunset' | 'night'): void {
+    this.timePillEl.classList.remove('sunset', 'night');
+    if (phase === 'night') {
+      this.timePillEl.classList.add('night');
+      this.timePillEl.textContent = '🌙 กลางคืน (+20% ⭐)';
+    } else if (phase === 'sunset') {
+      this.timePillEl.classList.add('sunset');
+      this.timePillEl.textContent = '🌇 ยามเย็น';
+    } else {
+      this.timePillEl.textContent = '☀️ กลางวัน';
+    }
+  }
+
+  updateStreak(count: number, mult: number, ratio: number): void {
+    if (count < 2 || ratio <= 0) {
+      this.streakWrapEl.classList.add('hidden');
+      return;
+    }
+    this.streakWrapEl.classList.remove('hidden');
+    this.streakLabelEl.textContent = `🔥 คอมโบความดี x${mult.toFixed(1)}`;
+    this.streakCountEl.textContent = `${count} ต่อเนื่อง`;
+    this.streakFillEl.style.width = `${Math.max(0, Math.min(100, ratio * 100))}%`;
+  }
+
+  updateEventBanner(info: EventBannerInfo): void {
+    this.eventBannerIconEl.textContent = info.icon;
+    this.eventBannerTextEl.textContent = info.text;
+    this.eventBannerEl.classList.remove('active-boss', 'active-rush');
+    if (info.mode === 'boss') this.eventBannerEl.classList.add('active-boss');
+    else if (info.mode === 'rush') this.eventBannerEl.classList.add('active-rush');
+  }
+
+  updateEquipped(
+    save: SaveManager,
+    stopSignActive: number,
+    stopSignCooldown: number,
+    onSkateboard: boolean,
+    smokeBombCooldown = 0
+  ): void {
+    this.equippedBarEl.innerHTML = '';
+    for (const item of SHOP_ITEMS) {
+      if (!save.hasItem(item.id)) continue;
+      const chip = document.createElement('div');
+      chip.className = 'equip-chip';
+      if (item.id === 'stop_sign') {
+        if (stopSignActive > 0) chip.textContent = `🛑 หยุดรถ ${Math.ceil(stopSignActive)}s`;
+        else if (stopSignCooldown > 0) {
+          chip.classList.add('cooldown');
+          chip.textContent = `🛑 รอ ${Math.ceil(stopSignCooldown)}s`;
+        } else {
+          chip.textContent = '🛑 ป้ายหยุด [R]';
+        }
+      } else if (item.id === 'skateboard') {
+        chip.textContent = onSkateboard ? '🛹 กำลังขี่ [T]' : '🛹 สเก็ตบอร์ด [T]';
+      } else {
+        chip.textContent = `${item.icon} ${item.name}`;
+      }
+      this.equippedBarEl.appendChild(chip);
+    }
+
+    if (save.hasBlackMarketItem('smoke_bomb')) {
+      const chip = document.createElement('div');
+      chip.className = `equip-chip ${smokeBombCooldown > 0 ? 'cooldown' : ''}`;
+      chip.textContent =
+        smokeBombCooldown > 0 ? `💨 ควัน รอ ${Math.ceil(smokeBombCooldown)}s` : '💨 ระเบิดควัน [X]';
+      this.equippedBarEl.appendChild(chip);
+    }
+    if (save.hasBlackMarketItem('sneaky_boots')) {
+      const chip = document.createElement('div');
+      chip.className = 'equip-chip';
+      chip.textContent = '🥾 ตีนแมว (+150⭐)';
+      this.equippedBarEl.appendChild(chip);
+    }
+  }
+
+  updateStatus(
+    stamina: number,
+    carriedWallets: number,
+    carriedTrash: number,
+    carryingKitten: boolean,
+    isEscorting: boolean,
+    wantedTimer: number,
+    thiefHp: { hp: number; maxHp: number; knockedOut: boolean } | null,
+    bossHp: { hp: number; maxHp: number; knockedOut: boolean } | null
+  ): void {
+    this.staminaFillEl.style.width = `${Math.max(0, Math.min(100, stamina))}%`;
+
+    if (carryingKitten) {
+      this.carryBannerEl.classList.remove('hidden');
+      this.carryIconEl.textContent = '🐱';
+      this.carryTitleEl.textContent = 'อุ้มลูกแมวอยู่บนหัว!';
+      this.carrySubEl.textContent = 'พาไปคืนเจ้าของที่วงกลมสีส้ม (+110 ⭐)';
+    } else if (isEscorting) {
+      this.carryBannerEl.classList.remove('hidden');
+      this.carryIconEl.textContent = '🚦';
+      this.carryTitleEl.textContent = 'กำลังจูงมือพาข้ามถนน!';
+      this.carrySubEl.textContent = 'เดินไปที่วงกลมสีเขียวฝั่งตรงข้ามอย่างปลอดภัย';
+    } else if (carriedWallets > 0) {
+      this.carryBannerEl.classList.remove('hidden');
+      this.carryIconEl.textContent = '💰';
+      this.carryTitleEl.textContent = `ถือกระเป๋าเงินอยู่ ${carriedWallets} ใบ!`;
+      this.carrySubEl.textContent = 'ไปส่งป้อมตำรวจ [E] (+80 ⭐) หรือแอบฮุบ [Q] (-60 ⭐)';
+    } else if (carriedTrash > 0) {
+      this.carryBannerEl.classList.remove('hidden');
+      this.carryIconEl.textContent = '🗑️';
+      this.carryTitleEl.textContent = `ถือขยะอยู่ ${carriedTrash} ชิ้น`;
+      this.carrySubEl.textContent = 'นำไปทิ้งถังขยะสีเขียวใกล้ๆ (+30 ⭐)';
+    } else {
+      this.carryBannerEl.classList.add('hidden');
+    }
+
+    if (wantedTimer > 0) {
+      this.wantedBannerEl.classList.remove('hidden');
+      this.wantedSubEl.textContent = `วิ่งหนีให้พ้น! (${Math.ceil(wantedTimer)} วินาที)`;
+    } else {
+      this.wantedBannerEl.classList.add('hidden');
+    }
+
+    if (bossHp) {
+      this.bossHpPanelEl.classList.remove('hidden');
+      this.bossHpTitleEl.textContent = bossHp.knockedOut
+        ? '💫 BOSS จอมโจรสลบแล้ว! รีบกด [E] จับกุมรับ +400 ⭐!'
+        : `🎩 BOSS จอมโจรหน้ากากทักซิโด้ (${bossHp.hp}/${bossHp.maxHp}) — หลบวงแดงแล้วต่อยคอมโบ!`;
+      this.bossHpFillEl.style.width = `${(bossHp.hp / bossHp.maxHp) * 100}%`;
+    } else {
+      this.bossHpPanelEl.classList.add('hidden');
+    }
+
+    if (thiefHp && !bossHp) {
+      this.thiefHpPanelEl.classList.remove('hidden');
+      this.thiefHpFillEl.style.width = `${(thiefHp.hp / thiefHp.maxHp) * 100}%`;
+    } else {
+      this.thiefHpPanelEl.classList.add('hidden');
+    }
+  }
+
+  updatePrompt(prompt: ActionPromptState | null): void {
+    if (!prompt) {
+      this.promptEl.classList.add('hidden');
+      this.secondaryPromptEl.classList.add('hidden');
+      return;
+    }
+    this.promptEl.classList.remove('hidden');
+    this.promptKeyEl.textContent = prompt.key;
+    this.promptTextEl.textContent = prompt.text;
+
+    if (prompt.secondaryKey && prompt.secondaryText) {
+      this.secondaryPromptEl.classList.remove('hidden');
+      this.secondaryKeyEl.textContent = prompt.secondaryKey;
+      this.secondaryTextEl.textContent = prompt.secondaryText;
+    } else {
+      this.secondaryPromptEl.classList.add('hidden');
+    }
+  }
+
+  showToast(message: string, variant: 'good' | 'bad' | 'alert' | 'normal' = 'normal'): void {
+    const el = document.createElement('div');
+    el.className = `toast ${variant}`;
+    el.textContent = message;
+    this.toastContainerEl.appendChild(el);
+    while (this.toastContainerEl.children.length > 3) {
+      this.toastContainerEl.firstElementChild?.remove();
+    }
+    setTimeout(() => {
+      el.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(-8px)';
+      setTimeout(() => el.remove(), 360);
+    }, 3400);
+  }
+
+  updateMinimap(
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    blips: MinimapBlip[],
+    hasRadar: boolean
+  ): void {
+    const ctx = this.minimapCtx;
+    const size = this.minimapCanvas.width;
+    const half = size / 2;
+    const range = hasRadar ? 72 : 52;
+    const scale = (half - 10) / range;
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#c8f59d';
+    ctx.fillRect(0, 0, size, size);
+
+    const toMap = (wx: number, wz: number) => ({
+      mx: half + (wx - playerPos.x) * scale,
+      my: half + (wz - playerPos.z) * scale,
+    });
+
+    const nw = toMap(-28, -28);
+    const se = toMap(28, 28);
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = Math.max(4, 9 * scale);
+    ctx.strokeRect(nw.mx, nw.my, se.mx - nw.mx, se.my - nw.my);
+
+    const c = toMap(0, 0);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(c.mx, c.my, Math.max(3, 3.6 * scale), 0, Math.PI * 2);
+    ctx.fill();
+
+    const pulseWave = 1 + Math.sin(performance.now() * 0.009) * 0.25;
+    for (const b of blips) {
+      let mx = half + (b.x - playerPos.x) * scale;
+      let my = half + (b.z - playerPos.z) * scale;
+      const dx = mx - half;
+      const dy = my - half;
+      const dist = Math.hypot(dx, dy);
+      const maxR = half - 8;
+      if (dist > maxR) {
+        mx = half + (dx / dist) * maxR;
+        my = half + (dy / dist) * maxR;
+      }
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(mx, my, b.radius * (b.pulse ? pulseWave : 1), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.rotate(-playerYaw + Math.PI);
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(6, 7);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(-6, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(4, 5);
+    ctx.lineTo(-4, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  updateWorldOverlays(
+    camera: THREE.Camera,
+    playerPos: THREE.Vector3,
+    labels: WorldLabel[],
+    speeches: SpeechBubble[]
+  ): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const proj = new THREE.Vector3();
+
+    const seenTags = new Set<string>();
+    for (const lbl of labels) {
+      const dist = playerPos.distanceTo(lbl.position);
+      if (dist > 46 && lbl.id !== 'lbl_thief' && lbl.id !== 'lbl_boss') continue;
+      proj.copy(lbl.position).project(camera);
+      if (proj.z > 1) continue;
+
+      seenTags.add(lbl.id);
+      let el = this.tagEls.get(lbl.id);
+      if (!el) {
+        el = document.createElement('div');
+        this.worldOverlayEl.appendChild(el);
+        this.tagEls.set(lbl.id, el);
+      }
+      el.className = `world-tag ${lbl.className}`;
+      el.textContent = lbl.text;
+      el.style.left = `${(proj.x * 0.5 + 0.5) * w}px`;
+      el.style.top = `${(-proj.y * 0.5 + 0.5) * h}px`;
+    }
+    for (const [id, el] of this.tagEls) {
+      if (!seenTags.has(id)) {
+        el.remove();
+        this.tagEls.delete(id);
+      }
+    }
+
+    const seenSpeech = new Set<string>();
+    for (const sp of speeches) {
+      proj.copy(sp.position).add(new THREE.Vector3(0, 2.6, 0)).project(camera);
+      if (proj.z > 1) continue;
+
+      seenSpeech.add(sp.id);
+      let el = this.speechEls.get(sp.id);
+      if (!el) {
+        el = document.createElement('div');
+        this.worldOverlayEl.appendChild(el);
+        this.speechEls.set(sp.id, el);
+      }
+      el.className = `world-speech ${sp.variant}`;
+      el.textContent = sp.text;
+      el.style.left = `${(proj.x * 0.5 + 0.5) * w}px`;
+      el.style.top = `${(-proj.y * 0.5 + 0.5) * h}px`;
+    }
+    for (const [id, el] of this.speechEls) {
+      if (!seenSpeech.has(id)) {
+        el.remove();
+        this.speechEls.delete(id);
+      }
+    }
+  }
+}

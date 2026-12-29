@@ -1,0 +1,1121 @@
+import * as THREE from 'three';
+import { InputManager } from './InputManager';
+import { AudioManager } from './AudioManager';
+import { SaveManager } from './SaveManager';
+import { buildTownWorld, WorldData } from './WorldBuilder';
+import { PlayerController } from './PlayerController';
+import { TrafficManager } from './TrafficManager';
+import { NpcManager } from './NpcManager';
+import { MissionManager } from './MissionManager';
+import { QuestManager } from './QuestManager';
+import { WeatherManager } from './WeatherManager';
+import { RaceManager } from './RaceManager';
+import { AchievementManager } from './AchievementManager';
+import { MultiplayerManager } from './MultiplayerManager';
+import { ParticleSystem } from './ParticleSystem';
+import {
+  getBlackMarketItem,
+  getHeroForm,
+  getShopItem,
+  getSkillUpgradeDef,
+  getSkillUpgradePrice,
+  HERO_FORMS,
+  TOWN_UPGRADES,
+} from './ShopSystem';
+import { HudController } from '../ui/HudController';
+import { ShopModal, ShopTab } from '../ui/ShopModal';
+import { GachaModal } from '../ui/GachaModal';
+import { AchievementModal } from '../ui/AchievementModal';
+import { BlackMarketItemId, GachaEntry, HeroFormId, ShopItemId, SkillUpgradeId } from './types';
+
+export class GameEngine {
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private hemiLight: THREE.HemisphereLight;
+  private sunLight: THREE.DirectionalLight;
+  private skyBgColor = new THREE.Color(0x8fd6ff);
+  private fogColor = new THREE.Color(0xbbe7ff);
+
+  private input: InputManager;
+  private audio: AudioManager;
+  private save: SaveManager;
+  private particles: ParticleSystem;
+  private world: WorldData;
+  private player: PlayerController;
+  private traffic: TrafficManager;
+  private npcs: NpcManager;
+  private quests: QuestManager;
+  private weather: WeatherManager;
+  private race: RaceManager;
+  private achievements: AchievementManager;
+  private mp: MultiplayerManager;
+  private missions: MissionManager;
+  private hud: HudController;
+  private shopModal: ShopModal;
+  private gachaModal: GachaModal;
+  private achModal: AchievementModal;
+
+  private started = false;
+  private helpOpen = false;
+  private clock = new THREE.Clock();
+  private camLookTarget = new THREE.Vector3(0, 1.5, 14);
+  private equipUiTimer = 0;
+
+  private shakeIntensity = 0;
+  private hitStopTimer = 0;
+  private dayCycleSec = 15;
+  private isNight = false;
+
+  private festivalUnlocked = false;
+  private statueUnlocked = false;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = this.skyBgColor;
+    this.scene.fog = new THREE.FogExp2(this.fogColor.getHex(), 0.0042);
+
+    this.camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 260);
+    this.camera.position.set(0, 8, 26);
+
+    this.hemiLight = new THREE.HemisphereLight(0xfffbeb, 0x6ee7b7, 0.95);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff7e6, 1.35);
+    this.sunLight.position.set(36, 56, 28);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.width = 2048;
+    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 150;
+    const d = 48;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.audio = new AudioManager();
+    this.save = new SaveManager();
+    this.input = new InputManager(canvas);
+    this.particles = new ParticleSystem(this.scene, document.getElementById('world-overlay')!);
+    this.hud = new HudController();
+
+    this.world = buildTownWorld(this.scene);
+    this.player = new PlayerController(this.scene);
+    this.player.syncEquipment(this.save);
+    this.traffic = new TrafficManager(this.scene);
+    this.npcs = new NpcManager(this.scene, this.world.safeWalkSpots, this.world.policeDropZone);
+    this.weather = new WeatherManager(this.scene);
+    this.race = new RaceManager(this.scene);
+    this.achievements = new AchievementManager(this.save);
+    this.achModal = new AchievementModal(this.save);
+
+    this.mp = new MultiplayerManager(this.scene, this.particles, this.audio, this.npcs, {
+      onGotPunched: (fromName, fromX, fromZ, _power, comboStep, canSnatch) => {
+        const fromPos = new THREE.Vector3(fromX, 0, fromZ);
+        this.player.applyPvpKnockback(fromPos, comboStep, this.particles, this.audio);
+        this.shakeIntensity = Math.max(this.shakeIntensity, comboStep === 3 ? 0.55 : 0.32);
+
+        // Wallet Snatch if punched with Uppercut / Dash / Mega Smash while carrying a wallet!
+        if (canSnatch && this.missions.carriedWallets > 0 && this.player.activeForm !== 'hulk') {
+          const dropPos = this.missions.dropCarriedWallet(this.player);
+          if (dropPos) {
+            this.mp.broadcastWalletDropped(dropPos);
+            this.particles.spawnFloatingText(this.player.position, `💰 กระเป๋าเงินหลุดมือ!`, 'bad');
+            this.hud.showToast(`🥊 โดน "${fromName}" ซัดจนกระเป๋าเงินหลุดตกพื้น! รีบเก็บคืนเร็ว!`, 'bad');
+            return;
+          }
+        }
+        this.particles.spawnFloatingText(this.player.position, `🥊 โดน ${fromName} ต่อย!`, 'bad');
+        this.hud.showToast(`🥊 โดน "${fromName}" ต่อยกระเด็น!`, 'alert');
+      },
+      onGotArrested: (byName) => {
+        this.npcs.wantedTimer = 0;
+        this.npcs.wantedForTheft = false;
+        this.npcs.mischiefCount = 0;
+        const delta = this.save.addBadDeed(60);
+        this.audio.playWhistle();
+        this.audio.playBadDeed();
+        this.particles.spawnFloatingText(this.player.position, `👮 โดน ${byName} จับ! ${delta} ⭐`, 'bad');
+        this.hud.showToast(`🚔 โดนเพื่อน "${byName}" จับส่งตำรวจ! เสียค่าปรับ ${delta} ⭐ (ล้างดาวให้แล้ว)`, 'bad');
+        this.onScoreUpdated();
+      },
+      onSpawnDroppedWallet: (x, z, fromName) => {
+        this.missions.spawnDroppedWalletAt(x, z);
+        this.hud.showToast(`💰 กระเป๋าเงินหลุดจากมือ "${fromName}" ตกอยู่ใกล้ๆ! รีบฉกเลย!`, 'alert');
+      },
+      onInnocentFriendPunched: (targetPos, targetName) => {
+        this.save.data.reputation -= 25;
+        this.save.save();
+        this.onScoreUpdated();
+        this.particles.spawnFloatingText(targetPos, `-25 ชื่อเสียง แกล้ง ${targetName}!`, 'bad');
+      },
+      onBountyArrested: (targetPos, targetName) => {
+        const gained = this.save.addGoodness(120, 1, true);
+        this.player.addFever(25, this.save);
+        this.audio.playGoodDeed(4);
+        this.particles.spawnCelebration(targetPos);
+        this.particles.spawnFloatingText(targetPos, `+${gained} ⭐ จับเพื่อนสายป่วน!`, 'good');
+        this.hud.showToast(`🎯 จับเพื่อนสายป่วน "${targetName}" ส่งตำรวจสำเร็จ! รับค่าหัว +${gained} ⭐`, 'good');
+        this.onScoreUpdated();
+      },
+      onCoopBossDamage: (fromName, damage) => {
+        this.missions.applyCoopBossDamage(damage, fromName);
+      },
+      onToast: (msg, variant) => this.hud.showToast(msg, variant),
+    });
+
+    this.achievements.onUnlocked = (def, bonus) => {
+      this.audio.playGoodDeed(5);
+      this.particles.spawnCelebration(this.player.position);
+      this.hud.showToast(`🏆 ปลดล็อกถ้วยรางวัล "${def.icon} ${def.name}"! รับ +${bonus} ⭐`, 'good');
+      this.hud.updateScore(this.save);
+    };
+
+    this.weather.onWeatherChanged = (w) => {
+      this.hud.updateWeather(w);
+      this.npcs.setRainUmbrellas(w === 'rain');
+      if (w === 'rain') {
+        this.hud.showToast('🌧️ ฝนตกลงมาแล้ว! ชาวเมืองกางร่มน่ารักกันใหญ่เลย', 'normal');
+      } else if (w === 'sakura') {
+        this.hud.showToast('🌸 ลมพัดกลีบซากุระปลิวทั่วเมืองดีจังทาวน์!', 'good');
+      } else if (w === 'rainbow') {
+        this.missions.spawnRainbowBonusWallets();
+        this.hud.showToast('🌈 สายรุ้งขึ้นหลังฝน! กระเป๋าเงินโบนัสโผล่เพิ่มในเมือง!', 'good');
+      }
+    };
+
+    this.race.onRaceFinished = (info) => {
+      const medalText =
+        info.medal === 'gold' ? '🥇 เหรียญทอง!' : info.medal === 'silver' ? '🥈 เหรียญเงิน!' : '🥉 เหรียญทองแดง!';
+      const rec = info.isNewRecord ? ' 🎉 สถิติใหม่!' : '';
+      this.particles.spawnFloatingText(this.player.position, `${medalText} +${info.reward} ⭐`, 'good');
+      this.hud.showToast(
+        `🏁 เข้าเส้นชัยใน ${info.elapsed.toFixed(2)} วิ! ${medalText}${rec} รับ +${info.reward} ⭐`,
+        'good'
+      );
+      this.onScoreUpdated();
+    };
+
+    this.quests = new QuestManager(this.save);
+    this.quests.onQuestCompleted = (q, bonus) => {
+      this.audio.playGoodDeed(4);
+      this.player.addFever(25, this.save);
+      this.particles.spawnCelebration(this.player.position);
+      this.particles.spawnFloatingText(this.player.position, `📋 ภารกิจสำเร็จ! +${bonus} ⭐`, 'good');
+      this.hud.showToast(`📋 ภารกิจ "${q.title}" สำเร็จ! รับโบนัส +${bonus} ⭐ +25% เกจแปลงร่าง!`, 'good');
+      this.onScoreUpdated();
+    };
+
+    this.shopModal = new ShopModal(
+      this.save,
+      (itemId) => this.purchaseItem(itemId),
+      (skillId) => this.upgradeSkill(skillId),
+      (level) => this.upgradeTown(level),
+      (bmId) => this.purchaseBlackMarketItem(bmId)
+    );
+
+    this.gachaModal = new GachaModal(
+      this.save,
+      (entry, isNew) => this.handleGachaResult(entry, isNew),
+      () => {
+        this.player.syncEquipment(this.save);
+        this.audio.playPickup();
+      }
+    );
+
+    this.missions = new MissionManager(
+      this.scene,
+      this.world,
+      this.save,
+      this.audio,
+      this.particles,
+      this.npcs,
+      {
+        onScoreChanged: () => this.onScoreUpdated(),
+        onToast: (msg, variant) => this.hud.showToast(msg, variant),
+        onOpenShop: (tab) => this.openShop(tab),
+        onOpenGacha: () => this.openGacha(),
+        onCombatJuice: (shake, hitStop) => {
+          this.shakeIntensity = Math.max(this.shakeIntensity, shake);
+          this.hitStopTimer = Math.max(this.hitStopTimer, hitStop);
+        },
+        onQuestEvent: (type, amount, abs) => {
+          this.quests.recordEvent(type, amount, abs);
+          this.hud.updateQuests(this.quests.quests, this.save.data.questsCompleted);
+        },
+        onBossDamaged: (dmg) => {
+          this.mp.broadcastCoopBossDamage(dmg);
+        },
+        isNightTime: () => this.isNight,
+      }
+    );
+
+    this.hud.initHeroForms(
+      (formId) => this.selectOrTransformForm(formId),
+      () => this.activateSelectedForm()
+    );
+
+    this.bindGameplayCallbacks();
+    this.bindUiButtons();
+    this.syncTownProgression(true);
+    this.hud.updateScore(this.save);
+    this.hud.updateQuests(this.quests.quests, this.save.data.questsCompleted);
+    this.hud.updateEquipped(this.save, 0, 0, false);
+
+    window.addEventListener('resize', () => this.onResize());
+    this.animate();
+  }
+
+  private openShop(tab?: ShopTab): void {
+    if (this.gachaModal.isOpen) this.gachaModal.close();
+    if (this.achModal.isOpen) this.achModal.close();
+    if (this.helpOpen) this.setHelpOpen(false);
+    this.shopModal.open(tab);
+  }
+
+  private openGacha(): void {
+    if (this.shopModal.isOpen) this.shopModal.close();
+    if (this.achModal.isOpen) this.achModal.close();
+    if (this.helpOpen) this.setHelpOpen(false);
+    this.gachaModal.open();
+  }
+
+  private selectOrTransformForm(formId: HeroFormId): void {
+    if (formId === 'shadow' && !this.save.hasBlackMarketItem('shadow_form')) {
+      this.hud.showToast('🔒 ร่างเงาแอนตี้ฮีโร่ [5] ต้องปลดล็อกที่ "ตลาดมืด" (ซอยฝั่งตะวันตก หรือแท็บตลาดมืดในร้าน [B])', 'alert');
+      return;
+    }
+    this.save.setSelectedForm(formId);
+    const def = getHeroForm(formId);
+    if (this.player.feverGauge >= 100 && !this.player.activeForm) {
+      this.activateSelectedForm();
+    } else {
+      this.hud.showToast(`เลือกร่าง ${def.icon} ${def.name} (${def.role})`, 'normal');
+    }
+  }
+
+  private activateSelectedForm(): void {
+    this.audio.unlock();
+    const formId = this.save.data.selectedForm;
+    if (this.player.activateHeroForm(formId, this.save, this.audio, this.particles)) {
+      const def = getHeroForm(formId);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+      this.hud.showToast(`${def.icon} แปลงร่าง ${def.name}! ${def.description}`, 'good');
+      this.quests.recordEvent('transform_hero', 1);
+      this.hud.updateQuests(this.quests.quests, this.save.data.questsCompleted);
+    } else if (!this.player.activeForm) {
+      this.hud.showToast(`⚡ เกจแปลงร่างยังไม่เต็ม (${Math.floor(this.player.feverGauge)}%) ทำความดีเพิ่มเลย!`, 'alert');
+    }
+  }
+
+  private onScoreUpdated(): void {
+    this.achievements.checkAll();
+    this.hud.updateScore(this.save);
+    this.hud.updateQuests(this.quests.quests, this.save.data.questsCompleted);
+    this.syncTownProgression(false);
+  }
+
+  private syncTownProgression(silent: boolean): void {
+    const rep = this.save.data.reputation;
+    if (rep >= 250) {
+      this.world.festivalGroup.visible = true;
+      if (!this.festivalUnlocked && !silent) {
+        this.audio.playGoodDeed(3);
+        this.hud.showToast('🎉 ชื่อเสียงครบ 250! ชาวเมืองจัดลูกโป่งและธงเทศกาลฉลองให้คุณกลางจัตุรัส!', 'good');
+      }
+      this.festivalUnlocked = true;
+    } else {
+      this.world.festivalGroup.visible = false;
+      this.festivalUnlocked = false;
+    }
+
+    if (rep >= 600) {
+      this.world.heroStatue.visible = true;
+      if (!this.statueUnlocked && !silent) {
+        this.audio.playGoodDeed(5);
+        this.particles.spawnCelebration(this.world.heroStatue.position);
+        this.hud.showToast('🏆 ชื่อเสียงครบ 600! ชาวเมืองสร้าง "รูปปั้นฮีโร่ทองคำ" ให้คุณกลางสวนสาธารณะ!', 'good');
+      }
+      this.statueUnlocked = true;
+    } else {
+      this.world.heroStatue.visible = false;
+      this.statueUnlocked = false;
+    }
+
+    // Town Level Landmarks (Purchased in Town tab!)
+    const tlv = this.save.data.townLevel;
+    this.world.ferrisWheel.visible = tlv >= 2;
+    this.world.starHoops.visible = tlv >= 3;
+    this.world.catParkGroup.visible = tlv >= 4;
+    this.world.heroHqTower.visible = tlv >= 5;
+  }
+
+  private bindGameplayCallbacks(): void {
+    this.input.isModalOpen = () =>
+      !this.started || this.shopModal.isOpen || this.gachaModal.isOpen || this.achModal.isOpen || this.helpOpen;
+
+    this.input.onJumpEdge = () => {
+      this.audio.unlock();
+      this.player.triggerJump(this.audio, this.particles);
+    };
+
+    this.input.onPunch = () => {
+      this.audio.unlock();
+      if (this.input.isSprinting() && this.player.dashCooldown <= 0 && (this.player.stamina >= 22 || this.player.activeForm === 'quicksilver')) {
+        this.player.triggerDash(this.audio, this.particles);
+      } else {
+        this.player.triggerPunch(this.audio);
+      }
+    };
+
+    this.input.onDash = () => {
+      this.audio.unlock();
+      this.player.triggerDash(this.audio, this.particles);
+    };
+
+    this.input.onInteract = () => {
+      this.audio.unlock();
+      // 1. Bounty Hunter Arrest of dizzy Wanted friend!
+      if (this.mp.tryArrestWantedPeer(this.player.position)) {
+        return;
+      }
+      // 2. Start Checkpoint Ring Race!
+      if (!this.race.active && this.player.position.distanceTo(this.race.startPos) < 3.5) {
+        this.race.startRace(this.audio);
+        this.hud.showToast('🏁 เริ่มแข่งลอดห่วง 12 จุด! ขี่สเก็ต [T] หรือแปลงร่างแฟลชแดช [2] ซิ่งเลย!', 'good');
+        return;
+      }
+      this.missions.handleInteract(this.player);
+    };
+
+    this.input.onWave = () => {
+      this.audio.unlock();
+      this.player.triggerCheer();
+      const greeted = this.npcs.greetNearbyCivilians(this.player.position);
+      if (greeted > 0) {
+        const bonus = this.save.addGoodness(5 * greeted, 1, false);
+        this.player.addFever(4 * greeted, this.save);
+        this.audio.playPickup();
+        this.particles.spawnFloatingText(this.player.position, `👋 ทักทายชาวบ้าน +${bonus} ⭐`, 'good');
+        this.onScoreUpdated();
+      } else {
+        this.particles.spawnFloatingText(this.player.position, '👋 สวัสดีดีจังทาวน์!', 'good');
+      }
+    };
+
+    this.input.onSecondaryAction = () => {
+      this.audio.unlock();
+      this.missions.handleSecondaryAction(this.player);
+    };
+
+    this.input.onSelectForm = (idx) => {
+      const def = HERO_FORMS[idx];
+      if (def) this.selectOrTransformForm(def.id);
+    };
+
+    this.input.onActivateForm = () => this.activateSelectedForm();
+
+    this.input.onUseStopSign = () => {
+      this.audio.unlock();
+      if (!this.save.hasItem('stop_sign')) {
+        this.hud.showToast('🛑 ยังไม่มีป้ายหยุดรถ! ซื้อได้ที่ร้าน Hero Shop [B]', 'alert');
+        return;
+      }
+      if (this.player.triggerStopSign(this.save, this.audio)) {
+        this.particles.spawnFloatingText(this.player.position, '🛑 หยุดรถทั้งเมือง!', 'good');
+        this.hud.showToast('🛑 ชูป้ายหยุดรถวิเศษ! รถทุกคันหยุดรอ 7 วินาที', 'good');
+      }
+    };
+
+    this.input.onUseSmokeBomb = () => {
+      this.audio.unlock();
+      if (!this.save.hasBlackMarketItem('smoke_bomb')) {
+        this.hud.showToast('💨 ยังไม่มีระเบิดควัน! ซื้อได้ที่แท็บ "🕶️ ตลาดมืด" ในร้าน [B]', 'alert');
+        return;
+      }
+      if (this.player.triggerSmokeBomb(this.save, this.audio, this.particles)) {
+        const cleared = this.npcs.clearWanted();
+        this.hud.showToast(
+          cleared ? '💨 ปาระเบิดควันหนีตำรวจสำเร็จ! เงินร้อนปลอดภัยแล้ว!' : '💨 ปาระเบิดควันเท่ๆ!',
+          'good'
+        );
+      }
+    };
+
+    this.input.onToggleSkateboard = () => {
+      this.audio.unlock();
+      if (!this.save.hasItem('skateboard')) {
+        this.hud.showToast('🛹 ยังไม่มีสเก็ตบอร์ด! ซื้อได้ที่ร้าน Hero Shop [B] (180 ⭐)', 'alert');
+        return;
+      }
+      if (this.player.toggleSkateboard(this.save, this.audio)) {
+        this.hud.showToast(
+          this.player.onSkateboard ? '🛹 ขึ้นขี่สเก็ตบอร์ดซิ่ง! ลองวิ่งขึ้นเนินกระโดดดูสิ!' : '👟 ลงจากสเก็ตบอร์ดแล้ว',
+          'normal'
+        );
+        this.hud.updateEquipped(
+          this.save,
+          this.player.stopSignActiveTimer,
+          this.player.stopSignCooldown,
+          this.player.onSkateboard
+        );
+      }
+    };
+
+    this.input.onToggleShop = () => {
+      if (!this.started) return;
+      if (this.gachaModal.isOpen) this.gachaModal.close();
+      if (this.achModal.isOpen) this.achModal.close();
+      if (this.helpOpen) this.setHelpOpen(false);
+      this.shopModal.toggle();
+    };
+
+    this.input.onToggleGacha = () => {
+      if (!this.started) return;
+      if (this.shopModal.isOpen) this.shopModal.close();
+      if (this.achModal.isOpen) this.achModal.close();
+      if (this.helpOpen) this.setHelpOpen(false);
+      this.gachaModal.toggle();
+    };
+
+    this.input.onToggleAchievements = () => {
+      if (!this.started) return;
+      if (this.shopModal.isOpen) this.shopModal.close();
+      if (this.gachaModal.isOpen) this.gachaModal.close();
+      if (this.helpOpen) this.setHelpOpen(false);
+      this.achModal.toggle();
+    };
+
+    this.input.onToggleHelp = () => {
+      if (this.shopModal.isOpen) this.shopModal.close();
+      if (this.gachaModal.isOpen) this.gachaModal.close();
+      if (this.achModal.isOpen) this.achModal.close();
+      if (this.helpOpen) this.setHelpOpen(false);
+    };
+
+    this.player.onRampStunt = (pos) => {
+      const base = this.save.data.townLevel >= 3 ? 25 : 10;
+      const bonus = this.save.addGoodness(base, 1, false);
+      this.player.addFever(8, this.save);
+      this.quests.recordEvent('ramp_stunt', 1);
+      this.onScoreUpdated();
+      this.particles.spawnFloatingText(
+        pos,
+        this.save.data.townLevel >= 3 ? `⭐ +${bonus} ลอดห่วงดาวสุดเท่!` : `🛹 +${bonus} ⭐ ท่าผาดโผน!`,
+        'good'
+      );
+    };
+
+    this.player.onTransformChanged = (form) => {
+      if (!form) {
+        this.hud.showToast('✨ หมดเวลาแปลงร่างแล้ว ทำความดีสะสมเกจใหม่นะ!', 'normal');
+      }
+    };
+
+    this.player.onPunchHitFrame = (payload) => {
+      const hitEnemy = this.missions.handlePlayerPunch(payload, this.player);
+      const hitPeer = this.mp.handlePlayerPunch(payload);
+      if (hitPeer) {
+        this.shakeIntensity = Math.max(this.shakeIntensity, payload.comboStep === 3 ? 0.45 : 0.25);
+      }
+      if (!hitEnemy && !hitPeer) {
+        const hitCiv = this.npcs.handlePlayerPunch(
+          payload.hitOrigin,
+          payload.radius,
+          this.player.position,
+          payload.isHeroGlove || payload.activeForm === 'hulk',
+          this.particles,
+          this.audio
+        );
+        if (hitCiv) {
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
+        }
+      }
+    };
+
+    this.npcs.onCivilianPunched = (pos, wantedTriggered) => {
+      this.missions.breakStreak();
+      const delta = this.save.addBadDeed(40);
+      this.save.data.stats.civiliansPunched += 1;
+      this.save.save();
+      this.onScoreUpdated();
+      this.particles.spawnFloatingText(pos.clone().add(new THREE.Vector3(0, 0.7, 0)), `${delta} ⭐ นิสัยไม่ดี!`, 'bad');
+      if (wantedTriggered) {
+        this.hud.showToast('🚨 ตำรวจเห็นคุณแกล้งชาวบ้านแล้ว! วิ่งหนีเร็ว!', 'bad');
+      } else {
+        this.hud.showToast(`😈 ต่อยชาวบ้านธรรมดา! คะแนนความดี ${delta} ⭐`, 'bad');
+      }
+    };
+
+    this.npcs.onPoliceCaughtPlayer = (pos, forTheft) => {
+      const fine = forTheft ? 160 : 35;
+      const delta = this.save.addBadDeed(fine);
+      this.onScoreUpdated();
+      this.particles.spawnFloatingText(
+        pos,
+        forTheft ? `${delta} ⭐ โดนยึดเงินร้อน!` : `${delta} ⭐ โดนตำรวจปรับ!`,
+        'bad'
+      );
+      this.hud.showToast(
+        forTheft
+          ? `🚔 ตำรวจจับได้คาหนังคาเขา! โดนยึดเงินร้อนพร้อมค่าปรับ ${delta} ⭐`
+          : `👮 คุณตำรวจจับตักเตือนได้แล้ว! โดนปรับ ${delta} ⭐`,
+        'bad'
+      );
+    };
+
+    this.npcs.onPoliceEscaped = (wasTheft) => {
+      this.save.data.stats.policeEscapes += 1;
+      this.save.save();
+      this.audio.playPickup();
+      this.hud.showToast(
+        wasTheft ? '😎 หนีตำรวจพ้นแล้ว! เงินร้อนเป็นของคุณเต็มๆ!' : '😅 หนีคุณตำรวจพ้นแล้ว!',
+        'good'
+      );
+      this.onScoreUpdated();
+    };
+  }
+
+  private bindUiButtons(): void {
+    const startScreen = document.getElementById('start-screen')!;
+    const hudEl = document.getElementById('hud')!;
+    const startBtn = document.getElementById('btn-start-game')!;
+    const shopBtn = document.getElementById('btn-shop')!;
+    const gachaBtn = document.getElementById('btn-gacha')!;
+    const achBtn = document.getElementById('btn-ach')!;
+    const weatherBtn = document.getElementById('weather-pill')!;
+    const cancelRaceBtn = document.getElementById('btn-cancel-race')!;
+    const toggleTouchBtn = document.getElementById('btn-toggle-touch')!;
+    const muteBtn = document.getElementById('btn-mute')!;
+    const helpBtn = document.getElementById('btn-help')!;
+    const closeHelpBtn = document.getElementById('btn-close-help')!;
+    const resumeHelpBtn = document.getElementById('btn-resume-help')!;
+    const resetSaveBtn = document.getElementById('btn-reset-save')!;
+    const eventBanner = document.getElementById('event-banner')!;
+    const nameInput = document.getElementById('input-player-name') as HTMLInputElement;
+    const roomInput = document.getElementById('input-room-code') as HTMLInputElement;
+    const chatInput = document.getElementById('chat-input') as HTMLInputElement;
+    const chatSendBtn = document.getElementById('btn-chat-send')!;
+    const quickChatBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.chat-chip'));
+
+    const savedNick = localStorage.getItem('deejang_nick') ?? `ฮีโร่${Math.floor(10 + Math.random() * 89)}`;
+    nameInput.value = savedNick;
+
+    const sendChatFromInput = () => {
+      const txt = chatInput.value.trim();
+      if (txt) {
+        this.audio.unlock();
+        this.mp.sendChat(txt, this.player.position);
+        chatInput.value = '';
+      }
+      chatInput.blur();
+    };
+
+    chatSendBtn.addEventListener('click', () => {
+      chatSendBtn.blur();
+      sendChatFromInput();
+    });
+    chatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendChatFromInput();
+      } else if (e.key === 'Escape') {
+        chatInput.blur();
+      }
+    });
+    for (const qbtn of quickChatBtns) {
+      qbtn.addEventListener('click', () => {
+        qbtn.blur();
+        this.audio.unlock();
+        const msg = qbtn.dataset.msg ?? '';
+        if (msg) this.mp.sendChat(msg, this.player.position);
+      });
+    }
+
+    startBtn.addEventListener('click', () => {
+      startBtn.blur();
+      const nick = nameInput.value.trim() || savedNick;
+      const room = roomInput.value.trim() || 'TOWN1';
+      localStorage.setItem('deejang_nick', nick);
+      this.audio.unlock();
+      this.audio.playGoodDeed();
+      this.started = true;
+      startScreen.classList.add('hidden');
+      hudEl.classList.remove('hidden');
+      this.mp.connect(nick, room);
+      this.hud.showToast('🌟 สะสมเกจแปลงร่าง 5 สาย [1-5/V] + ต่อยเพื่อน/แย่งเงิน/ล่าค่าหัวกันเลย!', 'good');
+    });
+
+    eventBanner.addEventListener('click', () => {
+      eventBanner.blur();
+      this.audio.unlock();
+      if (!this.started || this.shopModal.isOpen || this.gachaModal.isOpen || this.achModal.isOpen || this.helpOpen) return;
+      this.missions.triggerBossEventNow();
+    });
+
+    shopBtn.addEventListener('click', () => {
+      shopBtn.blur();
+      this.audio.unlock();
+      if (this.gachaModal.isOpen) this.gachaModal.close();
+      if (this.achModal.isOpen) this.achModal.close();
+      if (this.helpOpen) this.setHelpOpen(false);
+      this.shopModal.toggle();
+    });
+
+    gachaBtn.addEventListener('click', () => {
+      gachaBtn.blur();
+      this.audio.unlock();
+      if (this.shopModal.isOpen) this.shopModal.close();
+      if (this.achModal.isOpen) this.achModal.close();
+      if (this.helpOpen) this.setHelpOpen(false);
+      this.gachaModal.toggle();
+    });
+
+    achBtn.addEventListener('click', () => {
+      achBtn.blur();
+      this.audio.unlock();
+      if (this.shopModal.isOpen) this.shopModal.close();
+      if (this.gachaModal.isOpen) this.gachaModal.close();
+      if (this.helpOpen) this.setHelpOpen(false);
+      this.achModal.toggle();
+    });
+
+    weatherBtn.addEventListener('click', () => {
+      weatherBtn.blur();
+      this.audio.unlock();
+      this.weather.cycleWeather();
+    });
+
+    cancelRaceBtn.addEventListener('click', () => {
+      cancelRaceBtn.blur();
+      this.race.cancelRace();
+      this.hud.showToast('🏁 ยกเลิกการแข่งลอดห่วงแล้ว', 'normal');
+    });
+
+    toggleTouchBtn.addEventListener('click', () => {
+      toggleTouchBtn.blur();
+      document.getElementById('touch-controls')?.classList.toggle('hidden');
+    });
+
+    muteBtn.addEventListener('click', () => {
+      muteBtn.blur();
+      this.audio.unlock();
+      const muted = this.audio.toggleMute();
+      muteBtn.textContent = muted ? '🔇 ปิดเสียง' : '🔊 เสียง';
+    });
+
+    helpBtn.addEventListener('click', () => {
+      helpBtn.blur();
+      if (this.shopModal.isOpen) this.shopModal.close();
+      if (this.gachaModal.isOpen) this.gachaModal.close();
+      this.setHelpOpen(!this.helpOpen);
+    });
+
+    closeHelpBtn.addEventListener('click', () => this.setHelpOpen(false));
+    resumeHelpBtn.addEventListener('click', () => this.setHelpOpen(false));
+
+    resetSaveBtn.addEventListener('click', () => {
+      this.save.reset();
+      this.player.syncEquipment(this.save);
+      this.syncTownProgression(true);
+      this.onScoreUpdated();
+      this.hud.updateEquipped(this.save, 0, 0, false);
+      this.hud.showToast('🔄 รีเซ็ตคะแนนและของสะสมเรียบร้อยแล้ว!', 'alert');
+      this.setHelpOpen(false);
+    });
+  }
+
+  private setHelpOpen(open: boolean): void {
+    this.helpOpen = open;
+    const modal = document.getElementById('help-modal')!;
+    modal.classList.toggle('hidden', !open);
+  }
+
+  private handleGachaResult(entry: GachaEntry, isNew: boolean): void {
+    this.audio.unlock();
+    if (isNew) {
+      this.audio.playGoodDeed(4);
+      this.particles.spawnCelebration(this.player.position);
+      this.hud.showToast(`🎰 ได้รับของใหม่! ${entry.icon} ${entry.name} (${entry.rarity.toUpperCase()})`, 'good');
+    } else {
+      this.audio.playPickup();
+      this.player.addFever(15, this.save);
+      this.hud.showToast(`🎰 ได้ซ้ำ ${entry.name}! คืน +40 ⭐ และ +15% เกจแปลงร่าง`, 'normal');
+    }
+    this.player.syncEquipment(this.save);
+    this.onScoreUpdated();
+  }
+
+  private purchaseItem(id: ShopItemId): void {
+    const def = getShopItem(id);
+    if (!def || this.save.hasItem(id)) return;
+    const price = Math.round(def.price * this.save.getHeroShopPriceMultiplier());
+    if (!this.save.spendPoints(price)) return;
+
+    this.save.unlockItem(id);
+    this.player.syncEquipment(this.save);
+    if (id === 'skateboard') this.player.toggleSkateboard(this.save, this.audio);
+    this.player.triggerCheer();
+    this.audio.playBuy();
+    this.particles.spawnCelebration(this.player.position);
+    this.onScoreUpdated();
+    this.hud.updateEquipped(
+      this.save,
+      this.player.stopSignActiveTimer,
+      this.player.stopSignCooldown,
+      this.player.onSkateboard,
+      this.player.smokeBombCooldown
+    );
+    this.hud.showToast(`🎉 ซื้อ "${def.name}" สำเร็จ! สวมใส่ให้ทันที!`, 'good');
+  }
+
+  private purchaseBlackMarketItem(id: BlackMarketItemId): void {
+    const def = getBlackMarketItem(id);
+    if (!def || this.save.hasBlackMarketItem(id)) return;
+    const price = Math.round(def.price * this.save.getBlackMarketPriceMultiplier());
+    if (!this.save.spendPoints(price)) return;
+
+    this.save.unlockBlackMarketItem(id);
+    if (id === 'shadow_form') {
+      this.save.setSelectedForm('shadow');
+    }
+    this.audio.playBuy();
+    this.particles.spawnCelebration(this.player.position);
+    this.onScoreUpdated();
+    this.hud.updateEquipped(
+      this.save,
+      this.player.stopSignActiveTimer,
+      this.player.stopSignCooldown,
+      this.player.onSkateboard,
+      this.player.smokeBombCooldown
+    );
+    this.hud.showToast(`🕶️ ซื้อของตลาดมืด "${def.name}" สำเร็จ!`, 'good');
+  }
+
+  private upgradeSkill(id: SkillUpgradeId): void {
+    const def = getSkillUpgradeDef(id);
+    if (!def) return;
+    const lv = this.save.getSkillLevel(id);
+    if (lv >= def.maxLevel) return;
+    const price = Math.round(getSkillUpgradePrice(def, lv) * this.save.getHeroShopPriceMultiplier());
+    if (!this.save.spendPoints(price)) return;
+
+    this.save.upgradeSkill(id);
+    this.audio.playBuy();
+    this.particles.spawnCelebration(this.player.position);
+    this.onScoreUpdated();
+    this.hud.showToast(`⬆️ อัปเกรด ${def.icon} ${def.name} เป็น Lv.${lv + 1} สำเร็จ!`, 'good');
+  }
+
+  private upgradeTown(targetLevel: number): void {
+    const def = TOWN_UPGRADES.find((t) => t.level === targetLevel);
+    if (!def || this.save.data.townLevel + 1 !== targetLevel) return;
+    if (!this.save.spendPoints(def.price)) return;
+
+    this.save.data.townLevel = targetLevel;
+    this.save.save();
+    this.syncTownProgression(false);
+    this.audio.playGoodDeed(5);
+    this.particles.spawnCelebration(this.player.position);
+    this.onScoreUpdated();
+    this.hud.showToast(`🏗️ พัฒนาเมือง Lv.${targetLevel}: ${def.name} สำเร็จแล้ว!`, 'good');
+  }
+
+  private updateDayNightCycle(dt: number): void {
+    this.dayCycleSec = (this.dayCycleSec + dt) % 150;
+    const u = this.dayCycleSec / 150;
+
+    const daySky = new THREE.Color(0x8fd6ff);
+    const sunsetSky = new THREE.Color(0xff9e7d);
+    const nightSky = new THREE.Color(0x1b254b);
+
+    const daySun = new THREE.Color(0xfff7e6);
+    const sunsetSun = new THREE.Color(0xff944d);
+    const nightSun = new THREE.Color(0x8ea8ff);
+
+    let phase: 'day' | 'sunset' | 'night' = 'day';
+    let starOpacity = 0;
+    let lampGlow = 0.35;
+
+    if (u < 0.48) {
+      this.skyBgColor.copy(daySky);
+      this.sunLight.color.copy(daySun);
+      this.sunLight.intensity = 1.35;
+      this.hemiLight.intensity = 0.95;
+      phase = 'day';
+    } else if (u < 0.66) {
+      const f = (u - 0.48) / 0.18;
+      this.skyBgColor.copy(daySky).lerp(sunsetSky, f);
+      this.sunLight.color.copy(daySun).lerp(sunsetSun, f);
+      this.sunLight.intensity = THREE.MathUtils.lerp(1.35, 1.05, f);
+      this.hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.72, f);
+      lampGlow = 0.4 + f * 0.9;
+      phase = 'sunset';
+    } else if (u < 0.9) {
+      const f = Math.min(1, (u - 0.66) / 0.08);
+      this.skyBgColor.copy(sunsetSky).lerp(nightSky, f);
+      this.sunLight.color.copy(sunsetSun).lerp(nightSun, f);
+      this.sunLight.intensity = THREE.MathUtils.lerp(1.05, 0.58, f);
+      this.hemiLight.intensity = THREE.MathUtils.lerp(0.72, 0.52, f);
+      starOpacity = f * 0.92;
+      lampGlow = 1.5;
+      phase = 'night';
+    } else {
+      const f = (u - 0.9) / 0.1;
+      this.skyBgColor.copy(nightSky).lerp(daySky, f);
+      this.sunLight.color.copy(nightSun).lerp(daySun, f);
+      this.sunLight.intensity = THREE.MathUtils.lerp(0.58, 1.35, f);
+      this.hemiLight.intensity = THREE.MathUtils.lerp(0.52, 0.95, f);
+      starOpacity = (1 - f) * 0.92;
+      lampGlow = 1.5 - f * 1.15;
+      phase = f < 0.5 ? 'night' : 'day';
+    }
+
+    this.isNight = phase === 'night';
+    this.fogColor.copy(this.skyBgColor).lerp(new THREE.Color(0xffffff), this.isNight ? 0.05 : 0.25);
+    (this.scene.fog as THREE.FogExp2).color.copy(this.fogColor);
+    (this.world.nightStars.material as THREE.PointsMaterial).opacity = starOpacity;
+    for (const mat of this.world.lampGlowMats) {
+      mat.emissiveIntensity = lampGlow;
+    }
+
+    this.hud.updateTimeOfDay(phase);
+  }
+
+  private onResize(): void {
+    this.camera.aspect = window.innerWidth / window.innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  private animate = (): void => {
+    requestAnimationFrame(this.animate);
+    const rawDt = Math.min(0.05, this.clock.getDelta());
+
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    const dt = rawDt;
+
+    const t = performance.now() * 0.001;
+    this.world.fountainWater.rotation.y += dt * 1.8;
+    this.world.fountainWater.position.y = 2.8 + Math.sin(t * 5) * 0.08;
+    this.world.shopShowcase.rotation.y += dt * 1.6;
+    this.world.shopShowcase.position.y = 8.8 + Math.sin(t * 2.8) * 0.25;
+    (this.world.policeBeacon.material as THREE.MeshToonMaterial).emissiveIntensity = 0.4 + Math.abs(Math.sin(t * 5)) * 0.9;
+
+    if (this.world.festivalGroup.visible) {
+      this.world.festivalGroup.position.y = Math.sin(t * 2.2) * 0.14;
+    }
+    if (this.world.ferrisWheel.visible) {
+      this.world.ferrisWheelRotor.rotation.z += dt * 0.35;
+    }
+    if (this.world.catParkGroup.visible) {
+      this.world.catParkGroup.children.forEach((cat, i) => {
+        cat.position.y = 0.16 + Math.abs(Math.sin(t * 3.2 + i)) * 0.2;
+      });
+    }
+
+    for (const cloud of this.world.clouds) {
+      cloud.position.x += dt * 1.2;
+      if (cloud.position.x > 100) cloud.position.x = -100;
+    }
+
+    if (!this.started) {
+      const camAng = t * 0.16;
+      this.camera.position.set(Math.sin(camAng) * 34, 18, Math.cos(camAng) * 34);
+      this.camera.lookAt(0, 2, 0);
+      this.traffic.update(dt, false, null, 1);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    const paused = this.shopModal.isOpen || this.gachaModal.isOpen || this.achModal.isOpen || this.helpOpen;
+    if (!paused) {
+      this.input.pollGamepad(dt);
+      this.updateDayNightCycle(dt);
+      this.weather.update(dt, this.player.position);
+
+      const escortSpeedCap = this.missions.activeEscort ? 6.6 : undefined;
+      this.player.update(
+        dt,
+        this.input,
+        this.world.colliders,
+        this.world.ramps,
+        this.world.worldHalfSize,
+        this.save,
+        this.audio,
+        this.particles,
+        escortSpeedCap
+      );
+
+      // Quicksilver Bullet-Time slows down traffic! Gravity Star stops nearby traffic cleanly!
+      const trafficTimeScale = this.player.activeForm === 'quicksilver' ? 0.22 : 1.0;
+      const stopTraffic = this.player.stopSignActiveTimer > 0 || this.player.activeForm === 'gravity';
+      this.traffic.update(dt, stopTraffic, this.player.position, trafficTimeScale);
+
+      this.npcs.update(dt, this.player.position, this.world.colliders, this.world.worldHalfSize, this.audio);
+      this.missions.update(dt, this.player, this.traffic, this.world.colliders);
+      this.race.update(dt, this.player.position, this.save, this.audio, this.particles);
+      this.mp.update(
+        dt,
+        this.player,
+        this.save,
+        this.missions.carriedWallets > 0,
+        this.missions.carryingKitten,
+        this.npcs.wantedTimer > 0
+      );
+
+      if (this.missions.boss && !this.missions.boss.knockedOut) {
+        this.audio.setBgmMode('boss');
+      } else if (
+        this.race.active ||
+        this.player.activeForm !== null ||
+        this.npcs.wantedTimer > 0 ||
+        (this.missions.thief && !this.missions.thief.knockedOut && this.player.position.distanceTo(this.missions.thief.position) < 18)
+      ) {
+        this.audio.setBgmMode('action');
+      } else {
+        this.audio.setBgmMode('chill');
+      }
+
+      const nearestTarget = this.race.getCurrentTarget() ?? this.missions.getNearestMissionTarget(this.player.position);
+      this.player.updateRadarArrow(nearestTarget, this.save.hasItem('good_radar'));
+
+      this.sunLight.position.set(this.player.position.x + 32, 52, this.player.position.z + 24);
+      this.sunLight.target.position.copy(this.player.position);
+    }
+
+    const desiredTarget = this.player.position.clone().add(new THREE.Vector3(0, 1.85, 0));
+    this.camLookTarget.lerp(desiredTarget, Math.min(1, dt * 10));
+
+    const dist = this.input.cameraDistance;
+    const horizDist = Math.cos(this.input.cameraPitch) * dist;
+    const vertDist = Math.sin(this.input.cameraPitch) * dist;
+    let camX = this.camLookTarget.x + Math.sin(this.input.cameraYaw) * horizDist;
+    let camZ = this.camLookTarget.z + Math.cos(this.input.cameraYaw) * horizDist;
+    let camY = Math.max(2.2, this.camLookTarget.y + vertDist);
+
+    if (this.shakeIntensity > 0.005) {
+      camX += (Math.random() - 0.5) * this.shakeIntensity * 1.4;
+      camY += (Math.random() - 0.5) * this.shakeIntensity * 1.1;
+      camZ += (Math.random() - 0.5) * this.shakeIntensity * 1.4;
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.6);
+    }
+
+    this.camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 14));
+    this.camera.lookAt(this.camLookTarget);
+
+    this.particles.update(dt, this.camera);
+
+    const showThiefBar =
+      this.missions.thief &&
+      this.player.position.distanceTo(this.missions.thief.position) < 24
+        ? {
+            hp: this.missions.thief.hp,
+            maxHp: this.missions.thief.maxHp,
+            knockedOut: this.missions.thief.knockedOut,
+          }
+        : null;
+
+    const showBossBar = this.missions.boss
+      ? {
+          hp: this.missions.boss.hp,
+          maxHp: this.missions.boss.maxHp,
+          knockedOut: this.missions.boss.knockedOut,
+        }
+      : null;
+
+    this.hud.updateStatus(
+      this.player.stamina,
+      this.missions.carriedWallets,
+      this.missions.carriedTrash,
+      this.missions.carryingKitten,
+      this.missions.activeEscort !== null,
+      this.npcs.wantedTimer,
+      showThiefBar,
+      showBossBar
+    );
+
+    this.hud.updateStreak(
+      this.missions.streakCount,
+      this.missions.getStreakMultiplier(),
+      this.missions.streakTimer / this.missions.getMaxStreakDuration()
+    );
+    this.hud.updateEventBanner(this.missions.getEventBannerInfo());
+    this.hud.updateHeroForms(
+      this.save.data.selectedForm,
+      this.player.activeForm,
+      this.player.feverGauge,
+      this.player.formTimer,
+      this.player.formMaxDuration,
+      this.save.hasBlackMarketItem('shadow_form')
+    );
+
+    this.equipUiTimer -= dt;
+    if (this.equipUiTimer <= 0) {
+      this.equipUiTimer = 0.25;
+      this.hud.updateEquipped(
+        this.save,
+        this.player.stopSignActiveTimer,
+        this.player.stopSignCooldown,
+        this.player.onSkateboard,
+        this.player.smokeBombCooldown
+      );
+      this.hud.updateMultiplayerBoard(
+        this.mp.isOnline(),
+        this.mp.myRoom,
+        this.mp.getPlayerCount(),
+        this.mp.getLeaderboard(this.save, this.npcs.wantedTimer > 0)
+      );
+    }
+
+    this.hud.updateRaceHud(
+      this.race.active,
+      this.race.currentIndex,
+      this.race.checkpoints.length,
+      this.race.elapsed
+    );
+
+    const arrestPeer = this.mp.getArrestableWantedPeer(this.player.position);
+    const bountyPrompt = arrestPeer
+      ? { key: 'E', text: `🎯 จับเพื่อนสายป่วน "${arrestPeer.state.name}" ส่งตำรวจ! (+120 ⭐)` }
+      : null;
+    const racePrompt =
+      !this.race.active && this.player.position.distanceTo(this.race.startPos) < 3.5
+        ? { key: 'E', text: 'เริ่มแข่งลอดห่วง 12 จุด! (🥇 < 28 วิ รับ +260 ⭐)' }
+        : null;
+    this.hud.updatePrompt(
+      paused ? null : bountyPrompt ?? racePrompt ?? this.missions.getPromptForPlayer(this.player.position)
+    );
+    this.hud.updateMinimap(
+      this.player.position,
+      this.player.facingYaw,
+      [...this.missions.getMinimapBlips(), ...this.race.getMinimapBlips(), ...this.mp.getMinimapBlips()],
+      this.save.hasItem('good_radar')
+    );
+    this.hud.updateWorldOverlays(
+      this.camera,
+      this.player.position,
+      [...this.missions.getWorldLabels(), ...this.race.getWorldLabels(), ...this.mp.getWorldLabels()],
+      this.npcs.speeches
+    );
+
+    this.renderer.render(this.scene, this.camera);
+  };
+}
