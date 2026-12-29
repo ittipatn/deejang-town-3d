@@ -1,0 +1,17 @@
+{
+  "name": "ดีจังทาวน์ (DeeJang Town 3D)",
+  "short_name": "DeeJang Town",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#38bdf8",
+  "theme_color": "#38bdf8",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
