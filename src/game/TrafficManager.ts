@@ -140,10 +140,21 @@ export class TrafficManager {
       const dz = pos.z - car.position.z;
       const dist = Math.hypot(dx, dz);
       if (dist < radius + 1.55) {
-        // Push away combining car travel direction + lateral deflection so victim flies off the road!
         const fwd = new THREE.Vector3(Math.sin(car.yaw), 0, Math.cos(car.yaw));
         const away = dist > 0.05 ? new THREE.Vector3(dx / dist, 0, dz / dist) : new THREE.Vector3(1, 0, 0);
         return away.multiplyScalar(1.3).addScaledVector(fwd, 0.7).normalize();
+      }
+    }
+    return null;
+  }
+
+  checkCarPunched(hitOrigin: THREE.Vector3, radius: number): THREE.Vector3 | null {
+    for (const car of this.cars) {
+      const dist = Math.hypot(car.position.x - hitOrigin.x, car.position.z - hitOrigin.z);
+      if (dist < radius + 2.0) {
+        // Comical car bounce when punched!
+        car.currentSpeed = 0.005;
+        return car.position.clone();
       }
     }
     return null;

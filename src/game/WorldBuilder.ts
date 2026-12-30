@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createSignTexture, toonMat } from './ToonMaterials';
 import { createCuteKitten } from './CharacterFactory';
-import { BoxCollider, CrosswalkZone, RampZone, TrashBin } from './types';
+import { BoxCollider, CrosswalkZone, MischiefProp, RampZone, TrashBin } from './types';
 
 export interface WorldData {
   colliders: BoxCollider[];
@@ -12,6 +12,7 @@ export interface WorldData {
   blackMarketZone: THREE.Vector3;
   crosswalks: CrosswalkZone[];
   trashBins: TrashBin[];
+  mischiefProps: MischiefProp[];
   ramps: RampZone[];
   clouds: THREE.Group[];
   fountainWater: THREE.Group;
@@ -28,20 +29,22 @@ export interface WorldData {
   lampGlowMats: THREE.MeshToonMaterial[];
   safeWalkSpots: THREE.Vector3[];
   alleySpawns: THREE.Vector3[];
+  powerUpSpots: THREE.Vector3[];
   kittenSpots: { perch: THREE.Vector3; ownerPos: THREE.Vector3 }[];
 }
 
 export function buildTownWorld(scene: THREE.Scene): WorldData {
   const colliders: BoxCollider[] = [];
   const trashBins: TrashBin[] = [];
+  const mischiefProps: MischiefProp[] = [];
   const ramps: RampZone[] = [];
   const clouds: THREE.Group[] = [];
   const lampGlowMats: THREE.MeshToonMaterial[] = [];
-  const worldHalfSize = 68;
+  const worldHalfSize = 112;
 
-  // --- Lush Ground Base ---
+  // --- Lush Ground Base (Expanded 420x420!) ---
   const grassMat = toonMat(0x8be278);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), grassMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), grassMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
@@ -491,20 +494,82 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
   // --- Scenic Town Perimeter Fence & Rolling Background Hills ---
   buildPerimeterAndHills(scene, worldHalfSize);
 
+  // --- 4 BRAND-NEW OUTER EXPANSION BIOMES! ---
+  buildExpansionBiomes(scene, colliders, ramps);
+
+  // --- Smashable Mischief Props (Fire Hydrants & Vending Machines!) ---
+  const hydrantSpots: [number, number][] = [
+    [22, 22],
+    [-22, 22],
+    [22, -22],
+    [-22, -22],
+    [35, 22],
+    [-35, -22],
+    [0, 68],
+    [68, 0],
+  ];
+  hydrantSpots.forEach(([hx, hz], idx) => {
+    const { group, geyser } = createFireHydrant();
+    group.position.set(hx, 0.14, hz);
+    scene.add(group);
+    mischiefProps.push({
+      id: `hydrant_${idx}`,
+      kind: 'hydrant',
+      mesh: group,
+      position: new THREE.Vector3(hx, 0, hz),
+      brokenTimer: 0,
+      geyser,
+    });
+  });
+
+  const vendingSpots: [number, number, number][] = [
+    [39, -18, -Math.PI / 2],
+    [39, 18, -Math.PI / 2],
+    [-39, 20, Math.PI / 2],
+    [76, -12, -Math.PI / 2],
+    [-16, 72, Math.PI],
+    [14, -70, 0],
+  ];
+  vendingSpots.forEach(([vx, vz, vrot], idx) => {
+    const vm = createVendingMachine(idx % 2 === 0 ? 0xef4444 : 0x38bdf8);
+    vm.position.set(vx, 0.14, vz);
+    vm.rotation.y = vrot;
+    scene.add(vm);
+    colliders.push({ minX: vx - 0.9, maxX: vx + 0.9, minZ: vz - 0.9, maxZ: vz + 0.9, height: 3 });
+    mischiefProps.push({
+      id: `vending_${idx}`,
+      kind: 'vending',
+      mesh: vm,
+      position: new THREE.Vector3(vx, 0, vz),
+      brokenTimer: 0,
+    });
+  });
+
+  // Register trash bins as smashable mischief props too!
+  trashBins.forEach((tb, idx) => {
+    mischiefProps.push({
+      id: `bin_${idx}`,
+      kind: 'bin',
+      mesh: tb.mesh,
+      position: tb.position.clone(),
+      brokenTimer: 0,
+    });
+  });
+
   // --- Fluffy Floating Cartoon Clouds ---
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 20; i++) {
     const cloud = createCloud();
     cloud.position.set(
-      (Math.random() - 0.5) * 180,
-      30 + Math.random() * 14,
-      (Math.random() - 0.5) * 180
+      (Math.random() - 0.5) * 280,
+      34 + Math.random() * 14,
+      (Math.random() - 0.5) * 280
     );
-    cloud.scale.setScalar(1.2 + Math.random() * 1.1);
+    cloud.scale.setScalar(1.3 + Math.random() * 1.3);
     scene.add(cloud);
     clouds.push(cloud);
   }
 
-  // Curated safe spots for NPCs, lost wallets, and trash
+  // Curated safe spots across the expanded world for NPCs, wallets, and trash
   const safeWalkSpots: THREE.Vector3[] = [
     new THREE.Vector3(10, 0, 10),
     new THREE.Vector3(-10, 0, 10),
@@ -522,6 +587,15 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     new THREE.Vector3(16, 0, -37),
     new THREE.Vector3(-16, 0, 37),
     new THREE.Vector3(16, 0, 37),
+    // Outer Biome Spots!
+    new THREE.Vector3(0, 0, 82),
+    new THREE.Vector3(-24, 0, 84),
+    new THREE.Vector3(24, 0, 84),
+    new THREE.Vector3(82, 0, 0),
+    new THREE.Vector3(82, 0, 22),
+    new THREE.Vector3(-82, 0, 0),
+    new THREE.Vector3(-82, 0, -22),
+    new THREE.Vector3(0, 0, -82),
   ];
 
   const alleySpawns: THREE.Vector3[] = [
@@ -531,6 +605,27 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     new THREE.Vector3(36, 0, 18),
     new THREE.Vector3(18, 0, 37),
     new THREE.Vector3(-18, 0, 37),
+    new THREE.Vector3(-76, 0, 16),
+    new THREE.Vector3(76, 0, -16),
+    new THREE.Vector3(26, 0, 76),
+    new THREE.Vector3(-24, 0, -76),
+  ];
+
+  // Exciting Power-Up Item spawn spots (in town + all 4 outer biomes for MP races!)
+  const powerUpSpots: THREE.Vector3[] = [
+    new THREE.Vector3(0, 0, 10),
+    new THREE.Vector3(14, 0, -14),
+    new THREE.Vector3(-14, 0, 14),
+    new THREE.Vector3(36, 0, -24),
+    new THREE.Vector3(-36, 0, 24),
+    new THREE.Vector3(0, 0, 86),      // Beach!
+    new THREE.Vector3(86, 0, 0),      // Sports Arena!
+    new THREE.Vector3(-86, 0, 0),     // Forest Camp!
+    new THREE.Vector3(0, 0, -86),     // Sakura Shrine!
+    new THREE.Vector3(62, 0, 62),
+    new THREE.Vector3(-62, 0, 62),
+    new THREE.Vector3(62, 0, -62),
+    new THREE.Vector3(-62, 0, -62),
   ];
 
   // Curated elevated/cozy spots for Kitten Rescue mini-game
@@ -541,6 +636,8 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     { perch: new THREE.Vector3(-7.5, 0.95, -7.5), ownerPos: new THREE.Vector3(-13, 0, -13) },
     { perch: new THREE.Vector3(36.5, 0.95, -10), ownerPos: new THREE.Vector3(36, 0, -17) },
     { perch: new THREE.Vector3(-36.5, 0.95, 10), ownerPos: new THREE.Vector3(-36, 0, 17) },
+    { perch: new THREE.Vector3(0, 0.95, 84), ownerPos: new THREE.Vector3(9, 0, 80) },
+    { perch: new THREE.Vector3(84, 0.95, 14), ownerPos: new THREE.Vector3(76, 0, 10) },
   ];
 
   return {
@@ -552,6 +649,7 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     blackMarketZone,
     crosswalks,
     trashBins,
+    mischiefProps,
     ramps,
     clouds,
     fountainWater,
@@ -568,6 +666,7 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     lampGlowMats,
     safeWalkSpots,
     alleySpawns,
+    powerUpSpots,
     kittenSpots,
   };
 }
@@ -1184,5 +1283,229 @@ function createBlackMarketStall(): THREE.Group {
   orb.position.set(0, 1.95, 0);
   g.add(orb);
 
+  return g;
+}
+
+// =========================================================================
+// 4 NEW OUTER EXPANSION BIOMES + SMASHABLE MISCHIEF PROPS
+// =========================================================================
+function buildExpansionBiomes(scene: THREE.Scene, colliders: BoxCollider[], ramps: RampZone[]): void {
+  // 1. SOUTH: 🏖️ Sunny Beach & Turquoise Ocean (z = +72..+112)
+  const sand = new THREE.Mesh(new THREE.BoxGeometry(190, 0.14, 34), toonMat(0xfde68a));
+  sand.position.set(0, 0.05, 88);
+  sand.receiveShadow = true;
+  scene.add(sand);
+
+  const sea = new THREE.Mesh(
+    new THREE.BoxGeometry(220, 0.12, 24),
+    toonMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.18 })
+  );
+  sea.position.set(0, 0.04, 114);
+  scene.add(sea);
+
+  // Wooden beach pier
+  const pier = new THREE.Mesh(new THREE.BoxGeometry(7, 0.35, 18), toonMat(0xb45309));
+  pier.position.set(0, 0.25, 98);
+  pier.receiveShadow = true;
+  scene.add(pier);
+
+  // Beach umbrellas & palm trees
+  const umbColors = [0xf43f5e, 0x38bdf8, 0xfacc15, 0xa855f7];
+  for (let i = -3; i <= 3; i++) {
+    if (i === 0) continue;
+    const ux = i * 16;
+    const uz = 86 + (Math.abs(i) % 2) * 5;
+    const umb = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.2, 6), toonMat(0xffffff));
+    pole.position.y = 1.6;
+    const top = new THREE.Mesh(
+      new THREE.ConeGeometry(2.3, 1.1, 8),
+      toonMat(umbColors[Math.abs(i) % umbColors.length])
+    );
+    top.position.y = 3.2;
+    top.castShadow = true;
+    umb.add(pole, top);
+    umb.position.set(ux, 0.1, uz);
+    scene.add(umb);
+  }
+
+  // 2. EAST: 🏀 Hero Sports & Skate Park Arena (x = +72..+105)
+  const arenaFloor = new THREE.Mesh(new THREE.BoxGeometry(34, 0.16, 48), toonMat(0x93c5fd));
+  arenaFloor.position.set(86, 0.06, 0);
+  arenaFloor.receiveShadow = true;
+  scene.add(arenaFloor);
+
+  const arenaInner = new THREE.Mesh(new THREE.BoxGeometry(24, 0.18, 36), toonMat(0xfdba74));
+  arenaInner.position.set(86, 0.07, 0);
+  arenaInner.receiveShadow = true;
+  scene.add(arenaInner);
+
+  const arenaRamps: [number, number, number][] = [
+    [80, -14, 0],
+    [92, 14, Math.PI],
+    [80, 14, Math.PI / 2],
+    [92, -14, -Math.PI / 2],
+  ];
+  for (const [rx, rz, ry] of arenaRamps) {
+    const rMesh = createStuntRamp();
+    rMesh.position.set(rx, 0.16, rz);
+    rMesh.rotation.y = ry;
+    scene.add(rMesh);
+    ramps.push({
+      position: new THREE.Vector3(rx, 0, rz),
+      direction: new THREE.Vector3(Math.sin(ry), 0, Math.cos(ry)),
+      radius: 2.2,
+    });
+  }
+
+  // 3. NORTH: 🏯 Sakura Shrine Hill (z = -72..-105)
+  const shrinePath = new THREE.Mesh(new THREE.BoxGeometry(7, 0.12, 34), toonMat(0xe2e8f0));
+  shrinePath.position.set(0, 0.06, -82);
+  shrinePath.receiveShadow = true;
+  scene.add(shrinePath);
+
+  // Iconic Red Torii Gate!
+  const torii = new THREE.Group();
+  const redMat = toonMat(0xdc2626);
+  const darkMat = toonMat(0x1e293b);
+  for (const sx of [-3.6, 3.6]) {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 7.6, 10), redMat);
+    col.position.set(sx, 3.8, 0);
+    col.castShadow = true;
+    torii.add(col);
+  }
+  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.65, 1.1), redMat);
+  topBeam.position.y = 7.6;
+  const topCap = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.35, 1.3), darkMat);
+  topCap.position.y = 8.05;
+  const subBeam = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.42, 0.65), redMat);
+  subBeam.position.y = 6.2;
+  torii.add(topBeam, topCap, subBeam);
+  torii.position.set(0, 0, -76);
+  scene.add(torii);
+
+  // Cozy Shrine Altar at far north
+  const shrineBody = new THREE.Mesh(new THREE.BoxGeometry(9, 4.8, 7), toonMat(0xfef3c7));
+  shrineBody.position.set(0, 2.4, -98);
+  shrineBody.castShadow = true;
+  const shrineRoof = new THREE.Mesh(new THREE.ConeGeometry(7.2, 3.4, 4), redMat);
+  shrineRoof.position.set(0, 6.4, -98);
+  shrineRoof.rotation.y = Math.PI / 4;
+  scene.add(shrineBody, shrineRoof);
+  colliders.push({ minX: -5, maxX: 5, minZ: -102, maxZ: -94, height: 7 });
+
+  // Sakura Grove around Shrine
+  for (const [sx, sz] of [
+    [-14, -84],
+    [14, -84],
+    [-18, -96],
+    [18, -96],
+    [-32, -82],
+    [32, -82],
+  ]) {
+    const t = createCartoonTree(true);
+    t.position.set(sx, 0, sz);
+    t.scale.setScalar(1.2);
+    scene.add(t);
+    colliders.push({ minX: sx - 1.0, maxX: sx + 1.0, minZ: sz - 1.0, maxZ: sz + 1.0, height: 5 });
+  }
+
+  // 4. WEST: 🌲 Pine Forest & Glowing Campsite (x = -72..-105)
+  const campFloor = new THREE.Mesh(new THREE.CircleGeometry(14, 24), toonMat(0xd6b67c));
+  campFloor.rotation.x = -Math.PI / 2;
+  campFloor.position.set(-86, 0.06, 0);
+  scene.add(campFloor);
+
+  // Glowing Campfire in center of forest clearing!
+  const fireBase = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.28, 8, 12), toonMat(0x64748b));
+  fireBase.rotation.x = Math.PI / 2;
+  fireBase.position.set(-86, 0.25, 0);
+  const flame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.75, 1.8, 7),
+    toonMat(0xf97316, { emissive: 0xef4444, emissiveIntensity: 0.85 })
+  );
+  flame.position.set(-86, 1.0, 0);
+  scene.add(fireBase, flame);
+
+  // Cozy Camping Tents
+  for (const [tx, tz, col] of [
+    [-94, -10, 0x38bdf8],
+    [-94, 10, 0xfacc15],
+  ] as [number, number, number][]) {
+    const tent = new THREE.Mesh(new THREE.ConeGeometry(3.4, 3.2, 4), toonMat(col));
+    tent.position.set(tx, 1.6, tz);
+    tent.rotation.y = Math.PI / 4;
+    tent.castShadow = true;
+    scene.add(tent);
+    colliders.push({ minX: tx - 2.6, maxX: tx + 2.6, minZ: tz - 2.6, maxZ: tz + 2.6, height: 4 });
+  }
+
+  // Pine Trees framing the Forest
+  for (const [px, pz] of [
+    [-76, -24],
+    [-96, -26],
+    [-76, 24],
+    [-96, 26],
+    [-102, 0],
+    [-74, -48],
+    [-74, 48],
+    [74, -48],
+    [74, 48],
+  ]) {
+    const pine = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.5, 8), toonMat(0x78350f));
+    trunk.position.y = 1.25;
+    const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.3, 3.4, 8), toonMat(0x15803d));
+    c1.position.y = 3.4;
+    c1.castShadow = true;
+    const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.7, 2.8, 8), toonMat(0x16a34a));
+    c2.position.y = 5.2;
+    pine.add(trunk, c1, c2);
+    pine.position.set(px, 0, pz);
+    scene.add(pine);
+    colliders.push({ minX: px - 0.9, maxX: px + 0.9, minZ: pz - 0.9, maxZ: pz + 0.9, height: 6 });
+  }
+}
+
+function createFireHydrant(): { group: THREE.Group; geyser: THREE.Mesh } {
+  const group = new THREE.Group();
+  const red = toonMat(0xef4444);
+  const silver = toonMat(0xe2e8f0);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.05, 10), red);
+  body.position.y = 0.55;
+  body.castShadow = true;
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), red);
+  cap.position.y = 1.08;
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.72, 8), silver);
+  nozzle.rotation.z = Math.PI / 2;
+  nozzle.position.y = 0.78;
+  const geyser = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.55, 5.2, 10, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+    })
+  );
+  geyser.position.y = 3.4;
+  geyser.visible = false;
+  group.add(body, cap, nozzle, geyser);
+  return { group, geyser };
+}
+
+function createVendingMachine(color: number): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.5, 1.1), toonMat(color));
+  body.position.y = 1.25;
+  body.castShadow = true;
+  const glass = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 1.35, 0.12),
+    toonMat(0xe0f2fe, { emissive: 0xbae6fd, emissiveIntensity: 0.35 })
+  );
+  glass.position.set(0, 1.65, 0.54);
+  const slot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.35, 0.12), toonMat(0x1e293b));
+  slot.position.set(0, 0.55, 0.54);
+  g.add(body, glass, slot);
   return g;
 }

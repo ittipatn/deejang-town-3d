@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import {
   ActionPromptState,
   ActiveQuest,
+  BOSS_TYPE_META,
+  BossType,
   getRankFromReputation,
   HeroFormId,
   MinimapBlip,
@@ -26,6 +28,10 @@ export class HudController {
   private rankIconEl = document.getElementById('rank-icon')!;
   private rankNameEl = document.getElementById('rank-name')!;
   private repEl = document.getElementById('reputation-value')!;
+  private heartsBarEl = document.getElementById('hearts-bar')!;
+  private heartsTextEl = document.getElementById('hearts-text')!;
+  private koOverlayEl = document.getElementById('ko-overlay')!;
+  private koCountdownEl = document.getElementById('ko-countdown')!;
   private staminaFillEl = document.getElementById('stamina-fill')!;
   private streakWrapEl = document.getElementById('streak-wrap')!;
   private streakLabelEl = document.getElementById('streak-label')!;
@@ -243,9 +249,37 @@ export class HudController {
     stopSignActive: number,
     stopSignCooldown: number,
     onSkateboard: boolean,
-    smokeBombCooldown = 0
+    smokeBombCooldown = 0,
+    powerUpTimers?: { speed: number; thunder: number; shield: number; magnet: number }
   ): void {
     this.equippedBarEl.innerHTML = '';
+
+    // Show active temporary Power-Up countdown badges first!
+    if (powerUpTimers) {
+      const buffs: [number, string][] = [
+        [powerUpTimers.speed, '🚀 สปีด'],
+        [powerUpTimers.thunder, '💥 หมัดสายฟ้า'],
+        [powerUpTimers.shield, '🛡️ บาเรีย'],
+        [powerUpTimers.magnet, '🧲 ดูดทรัพย์ x2'],
+      ];
+      for (const [sec, label] of buffs) {
+        if (sec <= 0) continue;
+        const chip = document.createElement('div');
+        chip.className = 'equip-chip';
+        chip.style.background = 'linear-gradient(135deg, #fef08a, #f97316)';
+        chip.style.color = '#451a03';
+        chip.textContent = `${label} ${Math.ceil(sec)}s`;
+        this.equippedBarEl.appendChild(chip);
+      }
+    }
+
+    if (save.data.equippedPets.length > 0) {
+      const chip = document.createElement('div');
+      chip.className = 'equip-chip';
+      chip.textContent = `🐾 ทีมสัตว์สู้ ${save.data.equippedPets.length}/3`;
+      this.equippedBarEl.appendChild(chip);
+    }
+
     for (const item of SHOP_ITEMS) {
       if (!save.hasItem(item.id)) continue;
       const chip = document.createElement('div');
@@ -281,6 +315,20 @@ export class HudController {
     }
   }
 
+  updateHearts(hp: number, maxHp: number, koTimer: number): void {
+    const filled = Math.max(0, Math.min(maxHp, Math.round(hp)));
+    const empty = Math.max(0, maxHp - filled);
+    this.heartsBarEl.textContent = '❤️'.repeat(filled) + '🤍'.repeat(empty);
+    this.heartsTextEl.textContent = `${filled}/${maxHp}`;
+
+    if (koTimer > 0) {
+      this.koOverlayEl.classList.remove('hidden');
+      this.koCountdownEl.textContent = `${Math.ceil(koTimer)}`;
+    } else {
+      this.koOverlayEl.classList.add('hidden');
+    }
+  }
+
   updateStatus(
     stamina: number,
     carriedWallets: number,
@@ -288,8 +336,9 @@ export class HudController {
     carryingKitten: boolean,
     isEscorting: boolean,
     wantedTimer: number,
+    wantedLevel: number,
     thiefHp: { hp: number; maxHp: number; knockedOut: boolean } | null,
-    bossHp: { hp: number; maxHp: number; knockedOut: boolean } | null
+    bossHp: { hp: number; maxHp: number; knockedOut: boolean; bossType: BossType; level: number; rewardBase: number } | null
   ): void {
     this.staminaFillEl.style.width = `${Math.max(0, Math.min(100, stamina))}%`;
 
@@ -319,16 +368,18 @@ export class HudController {
 
     if (wantedTimer > 0) {
       this.wantedBannerEl.classList.remove('hidden');
-      this.wantedSubEl.textContent = `วิ่งหนีให้พ้น! (${Math.ceil(wantedTimer)} วินาที)`;
+      const stars = '★'.repeat(Math.max(1, wantedLevel));
+      this.wantedSubEl.textContent = `ระดับ ${stars} — วิ่งหนีให้พ้น! (${Math.ceil(wantedTimer)} วิ)`;
     } else {
       this.wantedBannerEl.classList.add('hidden');
     }
 
     if (bossHp) {
+      const meta = BOSS_TYPE_META[bossHp.bossType];
       this.bossHpPanelEl.classList.remove('hidden');
       this.bossHpTitleEl.textContent = bossHp.knockedOut
-        ? '💫 BOSS จอมโจรสลบแล้ว! รีบกด [E] จับกุมรับ +400 ⭐!'
-        : `🎩 BOSS จอมโจรหน้ากากทักซิโด้ (${bossHp.hp}/${bossHp.maxHp}) — หลบวงแดงแล้วต่อยคอมโบ!`;
+        ? `💫 ${meta.icon} ${meta.name} Lv.${bossHp.level} สลบแล้ว! กด [E] จับรับ +${bossHp.rewardBase} ⭐!`
+        : `${meta.icon} ${meta.name} Lv.${bossHp.level} (${bossHp.hp}/${bossHp.maxHp}) — ${meta.dodgeHint}`;
       this.bossHpFillEl.style.width = `${(bossHp.hp / bossHp.maxHp) * 100}%`;
     } else {
       this.bossHpPanelEl.classList.add('hidden');
@@ -386,7 +437,7 @@ export class HudController {
     const ctx = this.minimapCtx;
     const size = this.minimapCanvas.width;
     const half = size / 2;
-    const range = hasRadar ? 72 : 52;
+    const range = hasRadar ? 105 : 70;
     const scale = (half - 10) / range;
 
     ctx.clearRect(0, 0, size, size);

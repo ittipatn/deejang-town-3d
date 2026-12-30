@@ -28,6 +28,69 @@ export type HatId =
 
 export type PetId = 'none' | 'shiba' | 'lucky_cat' | 'owl' | 'mini_dragon';
 
+export type PowerUpType = 'speed' | 'thunder' | 'shield' | 'magnet' | 'fever';
+
+export interface PowerUpDef {
+  type: PowerUpType;
+  icon: string;
+  name: string;
+  color: number;
+  duration: number;
+  description: string;
+}
+
+export const POWER_UP_DEFS: Record<PowerUpType, PowerUpDef> = {
+  speed: {
+    type: 'speed',
+    icon: '🚀',
+    name: 'ซูเปอร์สปีด',
+    color: 0x38bdf8,
+    duration: 12,
+    description: 'วิ่งเร็วสุดขีด +65% ไม่เสียพลังวิ่ง 12 วิ!',
+  },
+  thunder: {
+    type: 'thunder',
+    icon: '💥',
+    name: 'หมัดสายฟ้า',
+    color: 0xf97316,
+    duration: 12,
+    description: 'ต่อยแรง x2.5 กระเด็นไกล 12 วิ!',
+  },
+  shield: {
+    type: 'shield',
+    icon: '🛡️',
+    name: 'บาเรียอมตะ',
+    color: 0xfacc15,
+    duration: 12,
+    description: 'เกราะทองกันรถชน กันท่าบอส กันเพื่อนต่อย 12 วิ!',
+  },
+  magnet: {
+    type: 'magnet',
+    icon: '🧲',
+    name: 'ดาวดูดทรัพย์ x2',
+    color: 0x22c55e,
+    duration: 12,
+    description: 'ดูดเงินไกล 28 ม. + แต้มความดีคูณ x2 นาน 12 วิ!',
+  },
+  fever: {
+    type: 'fever',
+    icon: '⚡',
+    name: 'ลูกแก้วแปลงร่างทันที',
+    color: 0xa855f7,
+    duration: 0,
+    description: 'เติมเกจแปลงร่างฮีโร่เต็ม 100% ทันที!',
+  },
+};
+
+export interface MischiefProp {
+  id: string;
+  kind: 'hydrant' | 'vending' | 'bin';
+  mesh: THREE.Group;
+  position: THREE.Vector3;
+  brokenTimer: number;
+  geyser?: THREE.Mesh;
+}
+
 export type GachaRarity = 'common' | 'rare' | 'epic' | 'legendary';
 
 export interface ShopItemDef {
@@ -103,6 +166,49 @@ export interface ActiveQuest {
 
 export type WeatherType = 'sunny' | 'sakura' | 'rain' | 'rainbow';
 
+export type BossType = 'bandit' | 'snake' | 'spider' | 'bear';
+
+export interface BossTypeMeta {
+  type: BossType;
+  icon: string;
+  name: string;
+  dodgeHint: string;
+  beaconColor: number;
+}
+
+export const BOSS_TYPE_ORDER: BossType[] = ['bandit', 'snake', 'spider', 'bear'];
+
+export const BOSS_TYPE_META: Record<BossType, BossTypeMeta> = {
+  bandit: {
+    type: 'bandit',
+    icon: '🎩',
+    name: 'หัวหน้าจอมโจรทักซิโด้',
+    dodgeHint: 'กระโดด [Space] หลบวงคลื่นสีแดง!',
+    beaconColor: 0xa855f7,
+  },
+  snake: {
+    type: 'snake',
+    icon: '🐍',
+    name: 'พญางูจงอางยักษ์',
+    dodgeHint: 'หลบออกด้านข้าง! ระวังท่าพุ่งฉกเส้นตรง!',
+    beaconColor: 0x22c55e,
+  },
+  spider: {
+    type: 'spider',
+    icon: '🕷️',
+    name: 'ราชินีแมงมุมยักษ์',
+    dodgeHint: 'อย่าเหยียบใยเหนียว + เข้าวงในหลบวงแหวน!',
+    beaconColor: 0x9333ea,
+  },
+  bear: {
+    type: 'bear',
+    icon: '🐻',
+    name: 'หมีคลั่งจอมพลัง',
+    dodgeHint: 'วิ่งหนีพายุหมุน รอหมีมึนหัวแล้วค่อยสวน!',
+    beaconColor: 0xf97316,
+  },
+};
+
 export type AchievementId =
   | 'first_deed'
   | 'money_10'
@@ -138,7 +244,7 @@ export interface SaveData {
   unlockedHats: HatId[];
   equippedHat: HatId;
   unlockedPets: PetId[];
-  equippedPet: PetId;
+  equippedPets: PetId[];
   selectedForm: HeroFormId;
   questsCompleted: number;
   unlockedAchievements: AchievementId[];

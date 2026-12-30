@@ -45,6 +45,7 @@ export class NpcManager {
   patrolYaw = 0;
 
   wantedTimer = 0;
+  wantedLevel = 0; // 0..3 stars!
   wantedForTheft = false;
   mischiefCount = 0;
   private mischiefDecay = 0;
@@ -95,23 +96,35 @@ export class NpcManager {
   }
 
   triggerTheftWanted(playerPos: THREE.Vector3, audio: AudioManager): void {
-    this.wantedTimer = 15;
-    this.wantedForTheft = true;
-    // Bring patrol officer within thrilling pursuit distance if far away
-    if (this.patrolPos.distanceTo(playerPos) > 26) {
+    this.addWantedHeat(1, playerPos, audio, true, 'เฮ้ย! ห้ามฮุบเงินคนอื่นนะ หยุดเดี๋ยวนี้!');
+  }
+
+  addWantedHeat(
+    starsAdd: number,
+    playerPos: THREE.Vector3,
+    audio: AudioManager,
+    forTheft = false,
+    shout = 'หยุดเดี๋ยวนี้! ห้ามทำลายข้าวของเมือง!'
+  ): void {
+    this.wantedLevel = Math.min(3, Math.max(1, this.wantedLevel + starsAdd));
+    this.wantedTimer = Math.max(this.wantedTimer, 13 + this.wantedLevel * 3);
+    if (forTheft) this.wantedForTheft = true;
+
+    if (this.patrolPos.distanceTo(playerPos) > 28) {
       const dir = this.patrolPos.clone().sub(playerPos).setY(0);
       if (dir.lengthSq() < 0.01) dir.set(0, 0, -1);
       dir.normalize();
-      this.patrolPos.copy(playerPos).addScaledVector(dir, 19);
+      this.patrolPos.copy(playerPos).addScaledVector(dir, 20);
     }
     audio.playWhistle();
-    this.addSpeech('patrol_police', this.patrolPos, 'เฮ้ย! ห้ามฮุบเงินคนอื่นนะ หยุดเดี๋ยวนี้!', 'danger', 3.5);
+    this.addSpeech('patrol_police', this.patrolPos, shout, 'danger', 3.4);
   }
 
   clearWanted(): boolean {
     if (this.wantedTimer <= 0) return false;
     const wasTheft = this.wantedForTheft;
     this.wantedTimer = 0;
+    this.wantedLevel = 0;
     this.wantedForTheft = false;
     this.mischiefCount = 0;
     this.patrolPoliceRig.setMood('police');
@@ -370,6 +383,7 @@ export class NpcManager {
 
       if (prevWanted > 0 && this.wantedTimer === 0) {
         const wasTheft = this.wantedForTheft;
+        this.wantedLevel = 0;
         this.wantedForTheft = false;
         this.mischiefCount = 0;
         this.patrolPoliceRig.setMood('police');
@@ -381,6 +395,7 @@ export class NpcManager {
         const wasTheft = this.wantedForTheft;
         this.fineCooldown = 4.0;
         this.wantedTimer = 0;
+        this.wantedLevel = 0;
         this.wantedForTheft = false;
         this.mischiefCount = 0;
         this.patrolPoliceRig.setMood('police');
@@ -389,14 +404,14 @@ export class NpcManager {
         this.addSpeech(
           'patrol_police',
           this.patrolPos,
-          wasTheft ? 'จับได้แล้ว! ยึดเงินร้อนคืนพร้อมค่าปรับ!' : 'ปรับแต้มนะ! ทีหลังอย่าแกล้งชาวบ้าน!',
+          wasTheft ? 'จับได้แล้ว! ยึดเงินร้อนคืนพร้อมค่าปรับ!' : 'ปรับแต้มนะ! ทีหลังอย่าก่อกวนเมือง!',
           'danger',
           3.5
         );
         this.onPoliceCaughtPlayer?.(playerPos.clone(), wasTheft);
       } else if (dist > 0.2) {
         toPlayer.normalize();
-        const chaseSpeed = this.wantedForTheft ? 9.4 : 8.4;
+        const chaseSpeed = this.wantedLevel >= 3 ? 12.6 : this.wantedLevel === 2 ? 11.0 : 9.4;
         const nx = this.patrolPos.x + toPlayer.x * chaseSpeed * dt;
         const nz = this.patrolPos.z + toPlayer.z * chaseSpeed * dt;
         if (!collidesWithBoxes(nx, this.patrolPos.z, 0.55, colliders)) this.patrolPos.x = nx;

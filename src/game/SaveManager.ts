@@ -29,7 +29,7 @@ export function createDefaultSave(): SaveData {
     unlockedHats: ['none'],
     equippedHat: 'none',
     unlockedPets: ['none'],
-    equippedPet: 'none',
+    equippedPets: [],
     selectedForm: 'hulk',
     questsCompleted: 0,
     unlockedAchievements: [],
@@ -60,8 +60,16 @@ export class SaveManager {
     try {
       const raw = localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
       if (!raw) return createDefaultSave();
-      const parsed = JSON.parse(raw) as Partial<SaveData>;
+      const parsed = JSON.parse(raw) as Partial<SaveData> & { equippedPet?: PetId };
       const def = createDefaultSave();
+
+      let equippedPets: PetId[] = [];
+      if (Array.isArray(parsed.equippedPets)) {
+        equippedPets = parsed.equippedPets.filter((p) => p !== 'none').slice(0, 3) as PetId[];
+      } else if (parsed.equippedPet && parsed.equippedPet !== 'none') {
+        equippedPets = [parsed.equippedPet];
+      }
+
       return {
         points: typeof parsed.points === 'number' ? parsed.points : def.points,
         reputation: typeof parsed.reputation === 'number' ? parsed.reputation : def.reputation,
@@ -78,7 +86,7 @@ export class SaveManager {
         unlockedHats: Array.isArray(parsed.unlockedHats) ? (parsed.unlockedHats as HatId[]) : ['none'],
         equippedHat: parsed.equippedHat ?? 'none',
         unlockedPets: Array.isArray(parsed.unlockedPets) ? (parsed.unlockedPets as PetId[]) : ['none'],
-        equippedPet: parsed.equippedPet ?? 'none',
+        equippedPets,
         selectedForm: parsed.selectedForm ?? 'hulk',
         questsCompleted: typeof parsed.questsCompleted === 'number' ? parsed.questsCompleted : 0,
         unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
@@ -116,6 +124,22 @@ export class SaveManager {
     return this.data.ownedBlackMarketItems.includes(id);
   }
 
+  hasEquippedPet(id: PetId): boolean {
+    return this.data.equippedPets.includes(id);
+  }
+
+  // Dynamic Difficulty Tier based on Player's Gear, Skills, Pets & Boss progress!
+  getDifficultyTier(): number {
+    const itemPts = this.data.ownedItems.length * 1.4 + this.data.ownedBlackMarketItems.length * 1.4;
+    const skillPts =
+      this.getSkillLevel('power') * 1.1 +
+      this.getSkillLevel('speed') * 0.8 +
+      this.getSkillLevel('fever') * 0.7;
+    const petPts = this.data.equippedPets.length * 2.0;
+    const bossPts = Math.max(0, this.data.bossLevel - 1) * 1.6;
+    return Math.max(1, Math.min(10, 1 + Math.floor((itemPts + skillPts + petPts + bossPts) / 4.2)));
+  }
+
   unlockBlackMarketItem(id: BlackMarketItemId): void {
     if (!this.data.ownedBlackMarketItems.includes(id)) {
       this.data.ownedBlackMarketItems.push(id);
@@ -124,12 +148,10 @@ export class SaveManager {
   }
 
   getHeroShopPriceMultiplier(): number {
-    // Bad reputation (< 0) makes Hero Shop charge +20%!
     return this.data.reputation < 0 ? 1.2 : 1.0;
   }
 
   getBlackMarketPriceMultiplier(): number {
-    // Bad reputation (< 0) earns a -15% underground discount!
     return this.data.reputation < 0 ? 0.85 : 1.0;
   }
 
@@ -196,6 +218,10 @@ export class SaveManager {
   unlockPet(id: PetId): boolean {
     if (this.data.unlockedPets.includes(id)) return false;
     this.data.unlockedPets.push(id);
+    // Auto-equip if player has room in their 3-pet squad!
+    if (id !== 'none' && this.data.equippedPets.length < 3 && !this.data.equippedPets.includes(id)) {
+      this.data.equippedPets.push(id);
+    }
     this.save();
     return true;
   }
@@ -207,11 +233,25 @@ export class SaveManager {
     }
   }
 
-  setEquippedPet(id: PetId): void {
-    if (id === 'none' || this.data.unlockedPets.includes(id)) {
-      this.data.equippedPet = id;
+  toggleEquippedPet(id: PetId): 'equipped' | 'unequipped' | 'full' {
+    if (id === 'none') {
+      this.data.equippedPets = [];
       this.save();
+      return 'unequipped';
     }
+    if (!this.data.unlockedPets.includes(id)) return 'unequipped';
+    const idx = this.data.equippedPets.indexOf(id);
+    if (idx >= 0) {
+      this.data.equippedPets.splice(idx, 1);
+      this.save();
+      return 'unequipped';
+    }
+    if (this.data.equippedPets.length >= 3) {
+      return 'full';
+    }
+    this.data.equippedPets.push(id);
+    this.save();
+    return 'equipped';
   }
 
   setSelectedForm(id: HeroFormId): void {

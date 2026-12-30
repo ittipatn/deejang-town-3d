@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createCompanionPet, createSDCharacter, SDCharacterRig } from './CharacterFactory';
 import { InputManager } from './InputManager';
-import { BoxCollider, HeroFormId, PetId, RampZone } from './types';
+import { BoxCollider, HeroFormId, PetId, POWER_UP_DEFS, PowerUpType, RampZone } from './types';
 import { SaveManager } from './SaveManager';
 import { AudioManager } from './AudioManager';
 import { ParticleSystem } from './ParticleSystem';
@@ -17,9 +17,20 @@ export interface PunchHitPayload {
   activeForm: HeroFormId | null;
 }
 
+interface ActivePetUnit {
+  id: PetId;
+  mesh: THREE.Group;
+  pos: THREE.Vector3;
+  yaw: number;
+  attackCooldown: number;
+  lungeTimer: number;
+  lungeTarget: THREE.Vector3;
+}
+
 export class PlayerController {
   private scene: THREE.Scene;
   rig: SDCharacterRig;
+  private shieldBubble: THREE.Mesh;
   position = new THREE.Vector3(0, 0, 14);
   velocity = new THREE.Vector3();
   facingYaw = Math.PI;
@@ -27,17 +38,28 @@ export class PlayerController {
   isGrounded = true;
   private airJumpsLeft = 0;
 
-  // 4-Form Hero Transformation System!
-  feverGauge = 55; // Start half-charged so player can try transforming soon!
+  // 5-Heart Health & 10-Second KO Countdown System!
+  readonly maxHp = 5;
+  hp = 5;
+  koTimer = 0; // 10s countdown when hp hits 0!
+  private damageInvulnTimer = 0;
+  private regenTimer = 0;
+
+  // 5-Form Hero Transformation System!
+  feverGauge = 60;
   activeForm: HeroFormId | null = null;
   formTimer = 0;
   formMaxDuration = 15;
 
-  // Companion Pet Follower
-  private petMesh: THREE.Group | null = null;
-  private currentPetId: PetId = 'none';
-  private petPos = new THREE.Vector3(1.5, 0, 15.5);
-  private petYaw = Math.PI;
+  // Temporary Map Power-Up Buffs!
+  speedBuffTimer = 0;
+  thunderBuffTimer = 0;
+  shieldBuffTimer = 0;
+  magnetBuffTimer = 0;
+
+  // Up to 3 Active Combat Companion Pets!
+  private activePets: ActivePetUnit[] = [];
+  private syncedPetSignature = '';
 
   // 3-Hit Punch Combo
   punchTimer = 0;
@@ -52,9 +74,10 @@ export class PlayerController {
   dashCooldown = 0;
   private dashHitFired = false;
 
-  // Boss Slam / PvP / Car Knockback
+  // Boss Slam / PvP / Car Knockback & Spider Web Slow
   dizzyTimer = 0;
   carHitCooldown = 0;
+  webSlowTimer = 0;
 
   // Skateboard & Ramp Stunts
   onSkateboard = false;
@@ -70,14 +93,102 @@ export class PlayerController {
   cheerTimer = 0;
 
   onPunchHitFrame?: (payload: PunchHitPayload) => void;
+  onPetAttack?: (petId: PetId, targetPos: THREE.Vector3, damage: number) => void;
   onRampStunt?: (pos: THREE.Vector3) => void;
   onTransformChanged?: (form: HeroFormId | null) => void;
+  onKnockedOut?: () => void;
+  onRevived?: () => void;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.rig = createSDCharacter({ archetype: 'player' });
     this.rig.root.position.copy(this.position);
     scene.add(this.rig.root);
+
+    // Translucent Golden Shield Bubble for Shield Power-Up!
+    this.shieldBubble = new THREE.Mesh(
+      new THREE.SphereGeometry(1.55, 20, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.28,
+        wireframe: false,
+        depthWrite: false,
+      })
+    );
+    this.shieldBubble.position.y = 1.25;
+    this.shieldBubble.visible = false;
+    this.rig.root.add(this.shieldBubble);
+  }
+
+  hasShield(): boolean {
+    return this.shieldBuffTimer > 0 || this.activeForm === 'hulk';
+  }
+
+  isKnockedOut(): boolean {
+    return this.koTimer > 0;
+  }
+
+  healHearts(amount: number): void {
+    if (this.koTimer > 0) return;
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+  }
+
+  takeHeartDamage(
+    amount: number,
+    particles: ParticleSystem,
+    audio: AudioManager,
+    options?: { ignoreShield?: boolean; label?: string }
+  ): boolean {
+    if (this.koTimer > 0) return false;
+    if (!options?.ignoreShield && (this.damageInvulnTimer > 0 || this.hasShield())) {
+      return false;
+    }
+
+    this.hp = Math.max(0, this.hp - amount);
+    this.damageInvulnTimer = 0.75;
+    this.regenTimer = 0;
+
+    if (options?.label) {
+      particles.spawnFloatingText(this.position, options.label, 'bad');
+    } else {
+      particles.spawnFloatingText(this.position, `-${amount} ❤️`, 'bad');
+    }
+
+    if (this.hp <= 0) {
+      this.koTimer = 10.0;
+      this.dizzyTimer = 10.0;
+      this.velocity.set(0, 0, 0);
+      this.rig.setMood('dizzy');
+      this.rig.setDizzy(true);
+      if (this.activeForm) this.endHeroForm();
+      audio.playBadDeed();
+      particles.spawnFloatingText(this.position, '💫 หมดแรงแล้ว! พัก 10 วิ!', 'bad');
+      this.onKnockedOut?.();
+    }
+    return true;
+  }
+
+  applyPowerUp(type: PowerUpType, save: SaveManager, audio: AudioManager, particles: ParticleSystem): void {
+    const def = POWER_UP_DEFS[type];
+    this.healHearts(1);
+    if (type === 'speed') {
+      this.speedBuffTimer = def.duration;
+      this.stamina = 100;
+    } else if (type === 'thunder') {
+      this.thunderBuffTimer = def.duration;
+    } else if (type === 'shield') {
+      this.shieldBuffTimer = def.duration;
+    } else if (type === 'magnet') {
+      this.magnetBuffTimer = def.duration;
+    } else if (type === 'fever') {
+      this.feverGauge = 100;
+      this.addFever(10, save);
+    }
+    this.triggerCheer();
+    audio.playGoodDeed(4);
+    particles.spawnCelebration(this.position);
+    particles.spawnFloatingText(this.position, `${def.icon} ${def.name}!`, 'pow');
   }
 
   syncEquipment(save: SaveManager): void {
@@ -92,7 +203,7 @@ export class PlayerController {
     if (this.rig.rightTurboShoe) this.rig.rightTurboShoe.visible = hasTurbo;
 
     this.rig.setHat?.(save.data.equippedHat);
-    this.syncPet(save.data.equippedPet);
+    this.syncPets(save.data.equippedPets);
 
     if (!save.hasItem('skateboard') && this.onSkateboard) {
       this.onSkateboard = false;
@@ -100,39 +211,53 @@ export class PlayerController {
     }
   }
 
-  private syncPet(petId: PetId): void {
-    if (petId === this.currentPetId) return;
-    if (this.petMesh) {
-      this.scene.remove(this.petMesh);
-      this.petMesh = null;
+  private syncPets(petIds: PetId[]): void {
+    const clean = petIds.filter((p) => p !== 'none').slice(0, 3);
+    const sig = clean.join(',');
+    if (sig === this.syncedPetSignature) return;
+    this.syncedPetSignature = sig;
+
+    for (const u of this.activePets) {
+      this.scene.remove(u.mesh);
     }
-    this.currentPetId = petId;
-    const mesh = createCompanionPet(petId);
-    if (mesh) {
-      this.petMesh = mesh;
-      this.petPos.copy(this.position).add(new THREE.Vector3(1.5, 0, 1.5));
-      this.petMesh.position.copy(this.petPos);
-      this.scene.add(this.petMesh);
-    }
+    this.activePets = [];
+
+    clean.forEach((pid, idx) => {
+      const mesh = createCompanionPet(pid);
+      if (!mesh) return;
+      const startPos = this.position.clone().add(new THREE.Vector3((idx - 1) * 1.5, 0, 1.8));
+      mesh.position.copy(startPos);
+      this.scene.add(mesh);
+      this.activePets.push({
+        id: pid,
+        mesh,
+        pos: startPos,
+        yaw: this.facingYaw,
+        attackCooldown: 1.0 + idx * 0.55,
+        lungeTimer: 0,
+        lungeTarget: startPos.clone(),
+      });
+    });
   }
 
   addFever(baseAmount: number, save: SaveManager): void {
-    if (this.activeForm) return;
+    if (this.activeForm || this.koTimer > 0) return;
     const feverLv = save.getSkillLevel('fever');
     const catParkBonus = save.data.townLevel >= 4 ? 1.2 : 1.0;
-    const gain = baseAmount * (1 + feverLv * 0.12) * catParkBonus;
+    const gain = baseAmount * 1.15 * (1 + feverLv * 0.12) * catParkBonus;
     this.feverGauge = Math.min(100, this.feverGauge + gain);
   }
 
   activateHeroForm(formId: HeroFormId, save: SaveManager, audio: AudioManager, particles: ParticleSystem): boolean {
-    if (this.activeForm) return false;
+    if (this.activeForm || this.koTimer > 0) return false;
     if (this.feverGauge < 100) return false;
 
     this.feverGauge = 0;
     this.activeForm = formId;
-    this.formMaxDuration = 15 + save.getSkillLevel('fever') * 1.5;
+    this.formMaxDuration = 16 + save.getSkillLevel('fever') * 1.5;
     this.formTimer = this.formMaxDuration;
     this.stamina = 100;
+    this.healHearts(2);
     this.dizzyTimer = 0;
     this.rig.setDizzy(false);
     this.rig.setMood('cheer');
@@ -181,7 +306,7 @@ export class PlayerController {
   }
 
   triggerJump(audio: AudioManager, particles: ParticleSystem): void {
-    if (this.dizzyTimer > 0) return;
+    if (this.dizzyTimer > 0 || this.koTimer > 0) return;
     if (this.isGrounded) {
       let jumpPower = this.onSkateboard ? 11.4 : 9.8;
       if (this.activeForm === 'hulk') jumpPower = 13.8;
@@ -195,7 +320,6 @@ export class PlayerController {
       audio.playJump();
       particles.spawnDust(this.position);
     } else if (this.airJumpsLeft > 0) {
-      // Ninja Phantom Double Jump!
       this.airJumpsLeft -= 1;
       this.velocity.y = 11.2;
       this.airFlipAngle = Math.PI * 2;
@@ -205,7 +329,7 @@ export class PlayerController {
   }
 
   triggerPunch(audio: AudioManager): boolean {
-    if (this.punchCooldown > 0 || this.dizzyTimer > 0) return false;
+    if (this.punchCooldown > 0 || this.dizzyTimer > 0 || this.koTimer > 0) return false;
 
     if (this.comboResetTimer > 0) {
       this.comboStep = this.comboStep === 1 ? 2 : this.comboStep === 2 ? 3 : 1;
@@ -231,9 +355,9 @@ export class PlayerController {
   }
 
   triggerDash(audio: AudioManager, particles: ParticleSystem): boolean {
-    const isSpeedster = this.activeForm === 'quicksilver';
+    const isSpeedster = this.activeForm === 'quicksilver' || this.speedBuffTimer > 0;
     const staminaCost = isSpeedster ? 0 : 20;
-    if (this.dashCooldown > 0 || this.dizzyTimer > 0 || this.stamina < staminaCost) return false;
+    if (this.dashCooldown > 0 || this.dizzyTimer > 0 || this.koTimer > 0 || this.stamina < staminaCost) return false;
 
     this.stamina = Math.max(0, this.stamina - staminaCost);
     this.dashTimer = isSpeedster ? 0.22 : 0.26;
@@ -255,21 +379,35 @@ export class PlayerController {
   applyPvpKnockback(
     fromPos: THREE.Vector3,
     comboStep: number,
+    fromName: string,
     particles: ParticleSystem,
     audio: AudioManager
   ): void {
-    if (this.activeForm === 'hulk') {
-      particles.spawnFloatingText(this.position, '💚 SUPER ARMOR! ต่อยไม่เข้า!', 'good');
+    if (this.koTimer > 0) return;
+    if (this.hasShield()) {
+      particles.spawnFloatingText(
+        this.position,
+        this.shieldBuffTimer > 0 ? '🛡️ บาเรียอมตะกันหมัดได้!' : '💚 SUPER ARMOR! ต่อยไม่เข้า!',
+        'good'
+      );
       return;
     }
-    this.dizzyTimer = Math.max(this.dizzyTimer, comboStep === 3 ? 2.1 : 1.35);
+    const heartLoss = comboStep === 3 ? 2 : 1;
+    const hurt = this.takeHeartDamage(heartLoss, particles, audio, {
+      label: `🥊 ${fromName} -${heartLoss} ❤️`,
+    });
+    if (!hurt) return;
+
+    if (this.koTimer <= 0) {
+      this.dizzyTimer = Math.max(this.dizzyTimer, comboStep === 3 ? 1.5 : 0.9);
+    }
     const dir = this.position.clone().sub(fromPos).setY(0);
     if (dir.lengthSq() < 0.01) dir.set(1, 0, 0);
     dir.normalize();
-    const force = comboStep === 3 ? 15 : 10;
+    const force = comboStep === 3 ? 14 : 9.5;
     this.velocity.x = dir.x * force;
     this.velocity.z = dir.z * force;
-    this.velocity.y = comboStep === 3 ? 10.5 : 5.8;
+    this.velocity.y = comboStep === 3 ? 9.5 : 5.5;
     this.isGrounded = false;
     this.rig.setMood('dizzy');
     this.rig.setDizzy(true);
@@ -282,21 +420,28 @@ export class PlayerController {
     particles: ParticleSystem,
     audio: AudioManager
   ): boolean {
-    if (this.carHitCooldown > 0 || this.position.y > 1.55) return false;
-    this.carHitCooldown = 2.2;
+    if (this.carHitCooldown > 0 || this.koTimer > 0 || this.position.y > 1.55) return false;
+    this.carHitCooldown = 2.4;
 
-    if (this.activeForm === 'hulk') {
+    if (this.hasShield()) {
       particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 1.2, 0)), false);
-      particles.spawnFloatingText(this.position, '💚 เมก้าสแมชชนรถไม่สะทกสะท้าน!', 'good');
+      particles.spawnFloatingText(
+        this.position,
+        this.shieldBuffTimer > 0 ? '🛡️ บาเรียกันรถชน!' : '💚 เมก้าสแมชชนรถไม่สะทกสะท้าน!',
+        'good'
+      );
       audio.playCarHorn();
       return false;
     }
 
-    this.dizzyTimer = Math.max(this.dizzyTimer, 1.25);
-    this.stamina = Math.max(0, this.stamina - 35);
-    this.velocity.x = knockDir.x * 15.5;
-    this.velocity.z = knockDir.z * 15.5;
-    this.velocity.y = 10.2;
+    this.takeHeartDamage(1, particles, audio, { label: '🚗 โดนรถชน! -1 ❤️' });
+    if (this.koTimer <= 0) {
+      this.dizzyTimer = Math.max(this.dizzyTimer, 1.15);
+    }
+    this.stamina = Math.max(0, this.stamina - 25);
+    this.velocity.x = knockDir.x * 15.0;
+    this.velocity.z = knockDir.z * 15.0;
+    this.velocity.y = 9.8;
     this.isGrounded = false;
     this.airFlipAngle = Math.PI * 2;
     this.rig.setMood('dizzy');
@@ -306,15 +451,36 @@ export class PlayerController {
     return true;
   }
 
-  applyBossKnockback(fromPos: THREE.Vector3, particles: ParticleSystem, audio: AudioManager): void {
-    // Mega Smash (Hulk) has SUPER ARMOR — immune to boss knockback!
-    if (this.activeForm === 'hulk') {
-      particles.spawnFloatingText(this.position, '💚 SUPER ARMOR! ไม่สะทกสะท้าน!', 'good');
+  applyWebSlow(duration: number, particles: ParticleSystem): void {
+    if (this.hasShield() || this.activeForm === 'quicksilver' || this.speedBuffTimer > 0) return;
+    if (this.webSlowTimer <= 0.2) {
+      particles.spawnFloatingText(this.position, '🕸️ ติดใยเหนียว! เดินช้าลง!', 'bad');
+    }
+    this.webSlowTimer = Math.max(this.webSlowTimer, duration);
+  }
+
+  applyBossKnockback(
+    fromPos: THREE.Vector3,
+    particles: ParticleSystem,
+    audio: AudioManager,
+    label = 'อุ๊ย! โดนท่าไม้ตายบอส!'
+  ): void {
+    if (this.koTimer > 0) return;
+    if (this.hasShield()) {
+      particles.spawnFloatingText(
+        this.position,
+        this.shieldBuffTimer > 0 ? '🛡️ บาเรียอมตะกันท่าบอส!' : '💚 SUPER ARMOR! ไม่สะทกสะท้าน!',
+        'good'
+      );
       return;
     }
     if (this.dizzyTimer > 0) return;
-    this.dizzyTimer = 0.85;
-    this.stamina = Math.max(0, this.stamina - 18);
+    const hurt = this.takeHeartDamage(1, particles, audio, { label: `${label} (-1 ❤️)` });
+    if (!hurt) return;
+    if (this.koTimer <= 0) {
+      this.dizzyTimer = 0.8;
+    }
+    this.stamina = Math.max(0, this.stamina - 15);
     const dir = this.position.clone().sub(fromPos).setY(0);
     if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
     dir.normalize();
@@ -325,7 +491,6 @@ export class PlayerController {
     this.rig.setMood('dizzy');
     this.rig.setDizzy(true);
     particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 1.3, 0)), true);
-    particles.spawnFloatingText(this.position, 'อุ๊ย! โดนคลื่นกระแทก!', 'bad');
     audio.playBadDeed();
   }
 
@@ -340,7 +505,11 @@ export class PlayerController {
     this.smokeBombCooldown = 20.0;
     audio.playDash();
     for (let i = 0; i < 10; i++) {
-      particles.spawnDust(this.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2.5, Math.random() * 1.2, (Math.random() - 0.5) * 2.5)));
+      particles.spawnDust(
+        this.position
+          .clone()
+          .add(new THREE.Vector3((Math.random() - 0.5) * 2.5, Math.random() * 1.2, (Math.random() - 0.5) * 2.5))
+      );
     }
     particles.spawnFloatingText(this.position, '💨 ระเบิดควันหายตัว!', 'pow');
     return true;
@@ -379,14 +548,67 @@ export class PlayerController {
     save: SaveManager,
     audio: AudioManager,
     particles: ParticleSystem,
-    escortSpeedCap?: number
+    escortSpeedCap?: number,
+    petCombatTarget?: THREE.Vector3 | null
   ): void {
-    // Active Hero Form Timer
+    // 10-Second KO Recovery Countdown!
+    if (this.koTimer > 0) {
+      this.koTimer = Math.max(0, this.koTimer - dt);
+      this.velocity.x *= Math.max(0, 1 - dt * 5);
+      this.velocity.z *= Math.max(0, 1 - dt * 5);
+      this.velocity.y -= 26 * dt;
+      this.position.y = Math.max(0, this.position.y + this.velocity.y * dt);
+      if (this.position.y === 0) {
+        this.velocity.y = 0;
+        this.isGrounded = true;
+      }
+      this.rig.root.position.copy(this.position);
+      this.rig.animate(dt, 0, false, 0, true);
+      if (this.koTimer === 0) {
+        this.hp = this.maxHp;
+        this.stamina = 100;
+        this.dizzyTimer = 0;
+        this.damageInvulnTimer = 3.0;
+        this.rig.setDizzy(false);
+        this.rig.setMood('cheer');
+        this.cheerTimer = 1.5;
+        particles.spawnCelebration(this.position);
+        particles.spawnFloatingText(this.position, '💖 ฟื้นพลังเต็ม 5 หัวใจ!', 'good');
+        audio.playGoodDeed(2);
+        this.onRevived?.();
+      }
+      this.updateCompanionPets(dt, save, particles, null);
+      return;
+    }
+
+    if (this.damageInvulnTimer > 0) this.damageInvulnTimer = Math.max(0, this.damageInvulnTimer - dt);
+
+    // Gentle passive heart regeneration (+1 heart every 14s out of combat)
+    if (this.hp < this.maxHp) {
+      this.regenTimer += dt;
+      if (this.regenTimer >= 14) {
+        this.regenTimer = 0;
+        this.hp = Math.min(this.maxHp, this.hp + 1);
+        particles.spawnFloatingText(this.position, '+1 ❤️ ฟื้นฟูหัวใจ', 'good');
+      }
+    } else {
+      this.regenTimer = 0;
+    }
+
+    // Active Hero Form & Temporary Power-Up Timers
     if (this.activeForm) {
       this.formTimer = Math.max(0, this.formTimer - dt);
-      if (this.formTimer === 0) {
-        this.endHeroForm();
-      }
+      if (this.formTimer === 0) this.endHeroForm();
+    }
+    if (this.speedBuffTimer > 0) this.speedBuffTimer = Math.max(0, this.speedBuffTimer - dt);
+    if (this.thunderBuffTimer > 0) this.thunderBuffTimer = Math.max(0, this.thunderBuffTimer - dt);
+    if (this.shieldBuffTimer > 0) this.shieldBuffTimer = Math.max(0, this.shieldBuffTimer - dt);
+    if (this.magnetBuffTimer > 0) this.magnetBuffTimer = Math.max(0, this.magnetBuffTimer - dt);
+
+    this.shieldBubble.visible = this.shieldBuffTimer > 0;
+    if (this.shieldBubble.visible) {
+      const s = 1 + Math.sin(performance.now() * 0.01) * 0.05;
+      this.shieldBubble.scale.setScalar(s);
     }
 
     if (this.punchCooldown > 0) this.punchCooldown = Math.max(0, this.punchCooldown - dt);
@@ -398,6 +620,7 @@ export class PlayerController {
     if (this.smokeBombCooldown > 0) this.smokeBombCooldown = Math.max(0, this.smokeBombCooldown - dt);
     if (this.adrenalineTimer > 0) this.adrenalineTimer = Math.max(0, this.adrenalineTimer - dt);
     if (this.carHitCooldown > 0) this.carHitCooldown = Math.max(0, this.carHitCooldown - dt);
+    if (this.webSlowTimer > 0) this.webSlowTimer = Math.max(0, this.webSlowTimer - dt);
     if (this.stopSignActiveTimer > 0) {
       this.stopSignActiveTimer = Math.max(0, this.stopSignActiveTimer - dt);
       if (this.stopSignActiveTimer === 0 && this.rig.stopSignProp) {
@@ -418,6 +641,7 @@ export class PlayerController {
 
     const powerSkill = save.getSkillLevel('power');
     const speedSkillMult = 1 + save.getSkillLevel('speed') * 0.05;
+    const thunderMult = this.thunderBuffTimer > 0 ? 2.5 : 1.0;
 
     // Dash active check
     const isDashing = this.dashTimer > 0;
@@ -431,8 +655,8 @@ export class PlayerController {
         const formMult = this.activeForm === 'hulk' ? 3 : this.activeForm === 'ninja' ? 2 : 1;
         this.onPunchHitFrame?.({
           hitOrigin,
-          radius: this.activeForm === 'hulk' ? 3.2 : 1.95,
-          damage: ((hasGloves ? 3 : 2) + powerSkill) * formMult,
+          radius: this.activeForm === 'hulk' || this.thunderBuffTimer > 0 ? 3.2 : 1.95,
+          damage: Math.round(((hasGloves ? 3 : 2) + powerSkill) * formMult * thunderMult),
           isHeroGlove: hasGloves,
           comboStep: 2,
           isDash: true,
@@ -461,15 +685,22 @@ export class PlayerController {
         if (this.activeForm === 'hulk') dmg = Math.round(dmg * 3);
         else if (this.activeForm === 'shadow') dmg = Math.round(dmg * 2.8);
         else if (this.activeForm === 'ninja') dmg = Math.round(dmg * 2);
+        dmg = Math.round(dmg * thunderMult);
 
         const hitRadius =
-          this.activeForm === 'hulk' ? 3.4 : this.activeForm === 'shadow' ? 2.75 : hasGloves ? 2.25 : 1.75;
+          this.activeForm === 'hulk'
+            ? 3.4
+            : this.thunderBuffTimer > 0 || this.activeForm === 'shadow'
+              ? 2.8
+              : hasGloves
+                ? 2.25
+                : 1.75;
 
         this.onPunchHitFrame?.({
           hitOrigin,
           radius: hitRadius,
           damage: dmg,
-          isHeroGlove: hasGloves,
+          isHeroGlove: hasGloves || this.thunderBuffTimer > 0,
           comboStep: this.comboStep,
           isDash: false,
           activeForm: this.activeForm,
@@ -482,7 +713,7 @@ export class PlayerController {
     const riding = this.onSkateboard && escortSpeedCap === undefined && this.activeForm !== 'hulk';
     if (this.rig.skateboard) this.rig.skateboard.visible = riding;
 
-    const isSpeedster = this.activeForm === 'quicksilver';
+    const isSpeedster = this.activeForm === 'quicksilver' || this.speedBuffTimer > 0;
     const wantsSprint = !riding && input.isSprinting() && (axes.x !== 0 || axes.z !== 0) && (this.stamina > 2 || isSpeedster);
 
     if (wantsSprint && !isSpeedster) {
@@ -502,7 +733,9 @@ export class PlayerController {
 
     moveSpeed *= speedSkillMult;
     if (this.adrenalineTimer > 0) moveSpeed *= 1.28;
-    if (isSpeedster) moveSpeed *= 2.05;
+    if (this.speedBuffTimer > 0) moveSpeed *= 1.65;
+    if (this.webSlowTimer > 0) moveSpeed *= 0.42;
+    if (this.activeForm === 'quicksilver') moveSpeed *= 2.05;
     else if (this.activeForm === 'shadow') moveSpeed *= 1.6;
     else if (this.activeForm === 'ninja') moveSpeed *= 1.35;
     else if (this.activeForm === 'gravity') moveSpeed *= 1.2;
@@ -575,21 +808,14 @@ export class PlayerController {
 
     this.velocity.y -= 26 * dt;
 
-    // Horizontal collision
     const radius = this.activeForm === 'hulk' ? 0.75 : 0.58;
     const nextX = this.position.x + this.velocity.x * dt;
-    if (!collidesWithBoxes(nextX, this.position.z, radius, colliders)) {
-      this.position.x = nextX;
-    } else {
-      this.velocity.x = 0;
-    }
+    if (!collidesWithBoxes(nextX, this.position.z, radius, colliders)) this.position.x = nextX;
+    else this.velocity.x = 0;
 
     const nextZ = this.position.z + this.velocity.z * dt;
-    if (!collidesWithBoxes(this.position.x, nextZ, radius, colliders)) {
-      this.position.z = nextZ;
-    } else {
-      this.velocity.z = 0;
-    }
+    if (!collidesWithBoxes(this.position.x, nextZ, radius, colliders)) this.position.z = nextZ;
+    else this.velocity.z = 0;
 
     const limit = worldHalfSize - 1.5;
     this.position.x = Math.max(-limit, Math.min(limit, this.position.x));
@@ -623,36 +849,83 @@ export class PlayerController {
       isDashing
     );
 
-    // Update Companion Pet Follower!
-    this.updateCompanionPet(dt);
+    this.updateCompanionPets(dt, save, particles, petCombatTarget ?? null);
   }
 
-  private updateCompanionPet(dt: number): void {
-    if (!this.petMesh) return;
-    const offset = new THREE.Vector3(-Math.sin(this.facingYaw) * 1.65 + Math.cos(this.facingYaw) * 1.0, 0, -Math.cos(this.facingYaw) * 1.65 - Math.sin(this.facingYaw) * 1.0);
-    const desired = this.position.clone().add(offset);
-    const toDesired = desired.sub(this.petPos).setY(0);
-    const dist = toDesired.length();
-    if (dist > 0.25) {
-      const step = Math.min(dist, Math.max(8, dist * 4.5) * dt);
-      toDesired.normalize();
-      this.petPos.x += toDesired.x * step;
-      this.petPos.z += toDesired.z * step;
-      this.petYaw = lerpAngle(this.petYaw, Math.atan2(toDesired.x, toDesired.z), Math.min(1, dt * 10));
-    }
-
+  private updateCompanionPets(
+    dt: number,
+    save: SaveManager,
+    particles: ParticleSystem,
+    enemyTarget: THREE.Vector3 | null
+  ): void {
     const t = performance.now() * 0.008;
-    const isFlying = this.currentPetId === 'owl' || this.currentPetId === 'mini_dragon';
-    const hopY = isFlying ? Math.sin(t) * 0.22 : dist > 0.4 ? Math.abs(Math.sin(t * 1.6)) * 0.22 : 0;
-    this.petMesh.position.set(this.petPos.x, hopY, this.petPos.z);
-    this.petMesh.rotation.y = this.petYaw;
+    const fx = Math.sin(this.facingYaw);
+    const fz = Math.cos(this.facingYaw);
+    const rx = Math.cos(this.facingYaw);
+    const rz = -Math.sin(this.facingYaw);
 
-    if (isFlying) {
-      const wl = this.petMesh.getObjectByName('wing_l');
-      const wr = this.petMesh.getObjectByName('wing_r');
-      if (wl) wl.rotation.z = Math.sin(t * 2.5) * 0.55;
-      if (wr) wr.rotation.z = -Math.sin(t * 2.5) * 0.55;
-    }
+    // 3-Pet Squad V-formation offsets behind the player!
+    const slots: [number, number][] = [
+      [-1.35, -1.65],
+      [1.35, -1.65],
+      [0.0, -2.55],
+    ];
+
+    const powerBonus = Math.floor(save.getSkillLevel('power') / 2);
+
+    this.activePets.forEach((pet, idx) => {
+      if (pet.attackCooldown > 0) pet.attackCooldown -= dt;
+      if (pet.lungeTimer > 0) pet.lungeTimer = Math.max(0, pet.lungeTimer - dt);
+
+      // Active Pet Combat Attack when Thief or Boss is nearby!
+      if (enemyTarget && pet.attackCooldown <= 0 && this.position.distanceTo(enemyTarget) < 15.5) {
+        const baseDmg = pet.id === 'mini_dragon' ? 3 : pet.id === 'owl' ? 2 : 2;
+        const dmg = baseDmg + Math.floor(powerBonus * 0.7);
+        pet.attackCooldown = pet.id === 'mini_dragon' ? 2.8 : 2.6;
+        pet.lungeTimer = 0.42;
+        pet.lungeTarget.copy(enemyTarget);
+        particles.spawnHitBurst(enemyTarget.clone().add(new THREE.Vector3(0, 1.3, 0)), pet.id === 'mini_dragon');
+        this.onPetAttack?.(pet.id, enemyTarget.clone(), dmg);
+      }
+
+      const [sideOff, backOff] = slots[idx % slots.length];
+      const followPos = new THREE.Vector3(
+        this.position.x + fx * backOff + rx * sideOff,
+        0,
+        this.position.z + fz * backOff + rz * sideOff
+      );
+
+      const desired = pet.lungeTimer > 0 ? pet.lungeTarget : followPos;
+      const toDesired = desired.clone().sub(pet.pos).setY(0);
+      const dist = toDesired.length();
+      if (dist > 0.25) {
+        const spd = pet.lungeTimer > 0 ? 22 : Math.max(8.5, dist * 4.5);
+        const step = Math.min(dist, spd * dt);
+        toDesired.normalize();
+        pet.pos.x += toDesired.x * step;
+        pet.pos.z += toDesired.z * step;
+        pet.yaw = lerpAngle(pet.yaw, Math.atan2(toDesired.x, toDesired.z), Math.min(1, dt * 12));
+      }
+
+      const isFlying = pet.id === 'owl' || pet.id === 'mini_dragon';
+      const hopY =
+        pet.lungeTimer > 0
+          ? 0.65
+          : isFlying
+            ? Math.sin(t + idx) * 0.24
+            : dist > 0.4
+              ? Math.abs(Math.sin(t * 1.6 + idx)) * 0.24
+              : 0;
+      pet.mesh.position.set(pet.pos.x, hopY, pet.pos.z);
+      pet.mesh.rotation.y = pet.yaw;
+
+      if (isFlying) {
+        const wl = pet.mesh.getObjectByName('wing_l');
+        const wr = pet.mesh.getObjectByName('wing_r');
+        if (wl) wl.rotation.z = Math.sin(t * 2.5 + idx) * 0.55;
+        if (wr) wr.rotation.z = -Math.sin(t * 2.5 + idx) * 0.55;
+      }
+    });
   }
 }
 

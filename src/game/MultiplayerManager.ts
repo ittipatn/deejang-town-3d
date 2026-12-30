@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { createSDCharacter, SDCharacterRig } from './CharacterFactory';
 import { lerpAngle, PlayerController, PunchHitPayload } from './PlayerController';
-import { HatId, HeroFormId, MinimapBlip, WorldLabel } from './types';
+import { BossType, HatId, HeroFormId, MinimapBlip, PowerUpType, WorldLabel } from './types';
+import { NetPowerUp } from './PowerUpManager';
 import { SaveManager } from './SaveManager';
 import { ParticleSystem } from './ParticleSystem';
 import { AudioManager } from './AudioManager';
@@ -31,6 +32,7 @@ export interface NetPlayerState {
   points: number;
   reputation: number;
   wanted: boolean;
+  hp?: number;
 }
 
 interface RemotePlayer {
@@ -55,13 +57,54 @@ export interface LeaderboardEntry {
   isSelf: boolean;
 }
 
+export interface NetBossState {
+  bossId: string;
+  bossType: BossType;
+  level: number;
+  hp: number;
+  maxHp: number;
+  rewardBase: number;
+  knockedOut: boolean;
+  hostId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  lifeTimer: number;
+  attackPhase: string;
+  attackX: number;
+  attackZ: number;
+  attackAngle: number;
+  attackProgress: number;
+}
+
+export interface NetBossDefeatInfo {
+  bossId: string;
+  bossType: BossType;
+  level: number;
+  rewardBase: number;
+  arrestedBy: string;
+  mvpName: string;
+  mvpDmg: number;
+  nextBossLevel: number;
+}
+
 export interface MultiplayerCallbacks {
   onGotPunched: (fromName: string, fromX: number, fromZ: number, power: number, comboStep: number, canSnatch: boolean) => void;
   onGotArrested: (byName: string) => void;
   onSpawnDroppedWallet: (x: number, z: number, fromName: string) => void;
   onInnocentFriendPunched: (targetPos: THREE.Vector3, targetName: string) => void;
   onBountyArrested: (targetPos: THREE.Vector3, targetName: string) => void;
-  onCoopBossDamage: (fromName: string, damage: number) => void;
+  onRoomBossSpawned: (boss: NetBossState, playerCount: number) => void;
+  onRoomBossSync: (boss: NetBossState, hazards: { x: number; z: number; kind: 'web' | 'venom' }[] | null) => void;
+  onRoomBossHp: (hp: number, maxHp: number, fromId: string, fromName: string, damage: number) => void;
+  onRoomBossKo: (bossId: string) => void;
+  onRoomBossDefeated: (info: NetBossDefeatInfo) => void;
+  onRoomBossDespawned: (bossId: string) => void;
+  onRoomBossHostChanged: (hostId: string) => void;
+  onRoomPowerUpsSnapshot: (list: NetPowerUp[]) => void;
+  onRoomPowerUpSpawned: (item: NetPowerUp) => void;
+  onRoomPowerUpClaimed: (id: string, powerType: PowerUpType, byId: string, byName: string) => void;
   onToast: (msg: string, variant?: 'good' | 'bad' | 'alert' | 'normal') => void;
 }
 
@@ -103,8 +146,20 @@ export class MultiplayerManager {
     return this.connected;
   }
 
+  getMyId(): string {
+    return this.myId;
+  }
+
   getPlayerCount(): number {
     return this.connected ? this.peers.size + 1 : 1;
+  }
+
+  getAllPlayerPositions(selfPos: THREE.Vector3): THREE.Vector3[] {
+    const list: THREE.Vector3[] = [selfPos];
+    for (const p of this.peers.values()) {
+      list.push(p.pos);
+    }
+    return list;
   }
 
   connect(name: string, room: string): void {
@@ -232,6 +287,12 @@ export class MultiplayerManager {
           : `🌐 เข้าห้อง "${this.myRoom}" แล้ว! (เปิดแท็บใหม่หรือชวนเพื่อนเข้าห้องเดียวกันได้เลย!)`,
         'good'
       );
+      if (msg.activeBoss) {
+        this.cb.onRoomBossSpawned(msg.activeBoss as NetBossState, list.length + 1);
+      }
+      if (Array.isArray(msg.powerUps)) {
+        this.cb.onRoomPowerUpsSnapshot(msg.powerUps as NetPowerUp[]);
+      }
     } else if (type === 'player_joined') {
       const p = msg.player as NetPlayerState;
       if (p) {
@@ -284,9 +345,45 @@ export class MultiplayerManager {
       } else {
         this.cb.onToast(`💬 ${name}: ${text}`, 'normal');
       }
-    } else if (type === 'coop_boss_damage') {
-      this.cb.onCoopBossDamage(String(msg.fromName ?? 'เพื่อน'), Number(msg.damage ?? 1));
+    } else if (type === 'room_boss_spawned' && msg.boss) {
+      this.cb.onRoomBossSpawned(msg.boss as NetBossState, Number(msg.playerCount ?? 1));
+    } else if (type === 'room_boss_sync' && msg.boss) {
+      this.cb.onRoomBossSync(
+        msg.boss as NetBossState,
+        Array.isArray(msg.hazards) ? (msg.hazards as { x: number; z: number; kind: 'web' | 'venom' }[]) : null
+      );
+    } else if (type === 'room_boss_hp') {
+      this.cb.onRoomBossHp(
+        Number(msg.hp ?? 0),
+        Number(msg.maxHp ?? 1),
+        String(msg.fromId ?? ''),
+        String(msg.fromName ?? 'เพื่อน'),
+        Number(msg.damage ?? 1)
+      );
+    } else if (type === 'room_boss_ko') {
+      this.cb.onRoomBossKo(String(msg.bossId ?? ''));
+    } else if (type === 'room_boss_defeated') {
+      this.cb.onRoomBossDefeated(msg as unknown as NetBossDefeatInfo);
+    } else if (type === 'room_boss_despawned') {
+      this.cb.onRoomBossDespawned(String(msg.bossId ?? ''));
+    } else if (type === 'room_boss_host') {
+      this.cb.onRoomBossHostChanged(String(msg.hostId ?? ''));
+    } else if (type === 'room_powerup_spawned' && msg.powerUp) {
+      this.cb.onRoomPowerUpSpawned(msg.powerUp as NetPowerUp);
+    } else if (type === 'room_powerup_claimed') {
+      this.cb.onRoomPowerUpClaimed(
+        String(msg.id ?? ''),
+        String(msg.powerType ?? 'speed') as PowerUpType,
+        String(msg.byId ?? ''),
+        String(msg.byName ?? 'เพื่อน')
+      );
     }
+  }
+
+  claimPowerUp(id: string): boolean {
+    if (!this.connected) return false;
+    this.send({ type: 'claim_powerup', id });
+    return true;
   }
 
   sendChat(text: string, playerPos: THREE.Vector3): void {
@@ -300,8 +397,46 @@ export class MultiplayerManager {
     this.send({ type: 'wallet_dropped', x: pos.x, z: pos.z });
   }
 
-  broadcastCoopBossDamage(damage: number): void {
-    this.send({ type: 'boss_damage', damage });
+  requestSpawnRoomBoss(level: number): boolean {
+    if (!this.connected) return false;
+    this.send({ type: 'spawn_room_boss', level });
+    return true;
+  }
+
+  sendBossSync(
+    payload: {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      lifeTimer: number;
+      attackPhase: string;
+      attackX: number;
+      attackZ: number;
+      attackAngle: number;
+      attackProgress: number;
+    },
+    hazards?: { x: number; z: number; kind: 'web' | 'venom' }[]
+  ): void {
+    if (!this.connected) return;
+    this.send({ type: 'boss_sync', ...payload, hazards });
+  }
+
+  sendBossHit(damage: number, comboStep: number): boolean {
+    if (!this.connected) return false;
+    this.send({ type: 'boss_hit', damage, comboStep });
+    return true;
+  }
+
+  sendBossArrest(): boolean {
+    if (!this.connected) return false;
+    this.send({ type: 'boss_arrest' });
+    return true;
+  }
+
+  sendBossDespawn(): void {
+    if (!this.connected) return;
+    this.send({ type: 'boss_despawn' });
   }
 
   handlePlayerPunch(payload: PunchHitPayload): boolean {
@@ -328,16 +463,15 @@ export class MultiplayerManager {
         });
 
         this.particles.spawnHitBurst(peer.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), canSnatch);
+        const pvpDmg = payload.comboStep === 3 ? 2 : 1;
         this.particles.spawnFloatingText(
           peer.pos,
-          canSnatch ? '💥 PVP UPPERCUT!' : '🥊 POW!',
+          payload.comboStep === 3 ? `💥 UPPERCUT! -${pvpDmg} ❤️` : `🥊 POW! -${pvpDmg} ❤️`,
           'pow'
         );
         this.audio.playPunchHit(payload.isHeroGlove || canSnatch, payload.comboStep);
 
-        if (!peer.state.wanted) {
-          this.cb.onInnocentFriendPunched(peer.pos.clone(), peer.state.name);
-        } else {
+        if (peer.state.wanted) {
           this.cb.onToast(`🎯 ซัดเพื่อนติดค่าหัว "${peer.state.name}"! กด [E] จับส่งตำรวจเลย!`, 'good');
         }
       }
@@ -410,6 +544,7 @@ export class MultiplayerManager {
             points: save.data.points,
             reputation: save.data.reputation,
             wanted: isWanted,
+            hp: player.hp,
           },
         });
       }
@@ -484,18 +619,18 @@ export class MultiplayerManager {
     const labels: WorldLabel[] = [];
     for (const p of this.peers.values()) {
       const yOffset = p.state.form === 'hulk' ? 4.1 : 2.95;
+      const peerHp = typeof p.state.hp === 'number' ? Math.max(0, Math.min(5, p.state.hp)) : 5;
+      const hearts = peerHp > 0 ? ' ' + '❤️'.repeat(peerHp) : ' 💫KO';
       const badge = p.state.wanted
         ? p.state.dizzy
           ? `🎯 [E] จับ ${p.state.name} (+120⭐)!`
-          : `🎯 ค่าหัว ${p.state.name} (+120⭐)`
-        : p.state.carryingWallet
-          ? `💰 ${p.state.name} (ถือเงิน!)`
-          : `👤 ${p.state.name}`;
+          : `🎯 ค่าหัว ${p.state.name}${hearts}`
+        : `👤 ${p.state.name}${hearts}`;
       labels.push({
         id: `peer_${p.id}`,
         position: p.pos.clone().add(new THREE.Vector3(0, yOffset, 0)),
         text: badge,
-        className: p.state.wanted ? 'mission-thief' : p.state.carryingWallet ? 'mission-money' : 'mission-peer',
+        className: p.state.wanted ? 'mission-thief' : 'mission-peer',
       });
     }
     return labels;

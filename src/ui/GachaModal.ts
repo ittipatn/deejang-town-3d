@@ -13,13 +13,13 @@ export class GachaModal {
 
   private save: SaveManager;
   private onSpinResult: (entry: GachaEntry, isNew: boolean) => void;
-  private onEquipChanged: () => void;
+  private onEquipChanged: (msg?: string) => void;
   isOpen = false;
 
   constructor(
     save: SaveManager,
     onSpinResult: (entry: GachaEntry, isNew: boolean) => void,
-    onEquipChanged: () => void
+    onEquipChanged: (msg?: string) => void
   ) {
     this.save = save;
     this.onSpinResult = onSpinResult;
@@ -50,7 +50,7 @@ export class GachaModal {
 
   private rollWeightedEntry(): GachaEntry {
     const r = Math.random();
-    const targetRarity = r < 0.1 ? 'legendary' : r < 0.32 ? 'epic' : r < 0.65 ? 'rare' : 'common';
+    const targetRarity = r < 0.12 ? 'legendary' : r < 0.36 ? 'epic' : r < 0.68 ? 'rare' : 'common';
     const bucket = GACHA_POOL.filter((e) => e.rarity === targetRarity);
     return bucket[Math.floor(Math.random() * bucket.length)] ?? GACHA_POOL[0];
   }
@@ -65,11 +65,9 @@ export class GachaModal {
       if (isNew) this.save.setEquippedHat(entry.id as HatId);
     } else {
       isNew = this.save.unlockPet(entry.id as PetId);
-      if (isNew) this.save.setEquippedPet(entry.id as PetId);
     }
 
     if (!isNew) {
-      // Friendly duplicate refund!
       this.save.data.points += 40;
       this.save.save();
     }
@@ -79,7 +77,7 @@ export class GachaModal {
     this.resultBox.innerHTML = `
       <div class="gacha-res-icon">${entry.icon}</div>
       <div class="gacha-res-info">
-        <div class="gacha-res-badge">${entry.rarity.toUpperCase()} • ${isNew ? '✨ ใหม่! สวมใส่ให้ทันที!' : 'ซ้ำ! คืน +40 ⭐ & +15% เกจแปลงร่าง'}</div>
+        <div class="gacha-res-badge">${entry.rarity.toUpperCase()} • ${isNew ? '✨ ใหม่! พร้อมลุย!' : 'ซ้ำ! คืน +40 ⭐ & +15% เกจแปลงร่าง'}</div>
         <div class="gacha-res-name">${entry.name}</div>
         <div class="gacha-res-perk">${entry.perkText}</div>
       </div>
@@ -94,12 +92,12 @@ export class GachaModal {
     const unlockedCount =
       this.save.data.unlockedHats.filter((h) => h !== 'none').length +
       this.save.data.unlockedPets.filter((p) => p !== 'none').length;
-    this.countEl.textContent = `สะสมแล้ว ${unlockedCount} / ${GACHA_POOL.length}`;
+    const petSlots = this.save.data.equippedPets.length;
+    this.countEl.textContent = `สะสมแล้ว ${unlockedCount} / ${GACHA_POOL.length} • ทีมสัตว์เลี้ยงช่วยสู้: ${petSlots}/3 ตัว`;
     this.spinBtn.disabled = this.save.data.points < GACHA_COST;
 
     this.wardrobeGrid.innerHTML = '';
 
-    // None / unequip buttons
     const makeCard = (
       icon: string,
       name: string,
@@ -107,6 +105,7 @@ export class GachaModal {
       rarity: string,
       unlocked: boolean,
       equipped: boolean,
+      btnText: string,
       onClick: () => void
     ) => {
       const card = document.createElement('div');
@@ -119,10 +118,9 @@ export class GachaModal {
       if (unlocked) {
         const btn = document.createElement('button');
         btn.className = `w-btn ${equipped ? 'active' : ''}`;
-        btn.textContent = equipped ? '✅ ใส่อยู่' : 'สวมใส่';
+        btn.textContent = btnText;
         btn.addEventListener('click', () => {
           onClick();
-          this.onEquipChanged();
           this.render();
         });
         card.appendChild(btn);
@@ -137,31 +135,58 @@ export class GachaModal {
       'common',
       true,
       this.save.data.equippedHat === 'none',
-      () => this.save.setEquippedHat('none')
+      this.save.data.equippedHat === 'none' ? '✅ ใช้อยู่' : 'ถอดหมวก',
+      () => {
+        this.save.setEquippedHat('none');
+        this.onEquipChanged();
+      }
     );
 
     makeCard(
       '🐾',
-      'พักสัตว์เลี้ยง',
-      'เดินคนเดียว',
+      'พักสัตว์เลี้ยงทั้งหมด',
+      `กำลังพาออกรบ ${petSlots}/3 ตัว`,
       'common',
       true,
-      this.save.data.equippedPet === 'none',
-      () => this.save.setEquippedPet('none')
+      petSlots === 0,
+      petSlots === 0 ? '✅ พักอยู่' : 'พักทุกตัว',
+      () => {
+        this.save.toggleEquippedPet('none');
+        this.onEquipChanged();
+      }
     );
 
     for (const item of GACHA_POOL) {
-      const unlocked =
-        item.kind === 'hat'
-          ? this.save.data.unlockedHats.includes(item.id as HatId)
-          : this.save.data.unlockedPets.includes(item.id as PetId);
-      const equipped =
-        item.kind === 'hat'
-          ? this.save.data.equippedHat === item.id
-          : this.save.data.equippedPet === item.id;
-      makeCard(item.icon, item.name, item.perkText, item.rarity, unlocked, equipped, () => {
-        if (item.kind === 'hat') this.save.setEquippedHat(item.id as HatId);
-        else this.save.setEquippedPet(item.id as PetId);
+      const isPet = item.kind === 'pet';
+      const unlocked = isPet
+        ? this.save.data.unlockedPets.includes(item.id as PetId)
+        : this.save.data.unlockedHats.includes(item.id as HatId);
+      const equipped = isPet
+        ? this.save.hasEquippedPet(item.id as PetId)
+        : this.save.data.equippedHat === item.id;
+      const perkLabel = isPet ? `⚔️ ช่วยโจมตีโจร/บอส! • ${item.perkText}` : item.perkText;
+      const btnLabel = isPet
+        ? equipped
+          ? '✅ ออกรบอยู่ (กดถอด)'
+          : petSlots >= 3
+            ? 'เต็ม 3/3 ตัว'
+            : 'พาออกรบ (+1)'
+        : equipped
+          ? '✅ ใส่อยู่'
+          : 'สวมใส่';
+
+      makeCard(item.icon, item.name, perkLabel, item.rarity, unlocked, equipped, btnLabel, () => {
+        if (isPet) {
+          const res = this.save.toggleEquippedPet(item.id as PetId);
+          if (res === 'full') {
+            this.onEquipChanged('🐾 ทีมสัตว์เลี้ยงเต็ม 3 ตัวแล้ว! กดถอดตัวเก่าออกก่อนนะ');
+          } else {
+            this.onEquipChanged();
+          }
+        } else {
+          this.save.setEquippedHat(item.id as HatId);
+          this.onEquipChanged();
+        }
       });
     }
   }

@@ -1,14 +1,27 @@
 import * as THREE from 'three';
 import { createCuteKitten, createSDCharacter, SDCharacterRig } from './CharacterFactory';
+import { BossRig, createBossRig } from './BossFactory';
 import { toonMat } from './ToonMaterials';
 import { WorldData } from './WorldBuilder';
-import { ActionPromptState, ActiveQuest, BoxCollider, CrosswalkZone, MinimapBlip, WorldLabel } from './types';
+import {
+  ActionPromptState,
+  ActiveQuest,
+  BOSS_TYPE_META,
+  BOSS_TYPE_ORDER,
+  BossType,
+  BoxCollider,
+  CrosswalkZone,
+  MinimapBlip,
+  PetId,
+  WorldLabel,
+} from './types';
 import { collidesWithBoxes, lerpAngle, PlayerController, PunchHitPayload } from './PlayerController';
 import { TrafficManager } from './TrafficManager';
 import { SaveManager } from './SaveManager';
 import { AudioManager } from './AudioManager';
 import { ParticleSystem } from './ParticleSystem';
 import { NpcManager } from './NpcManager';
+import { NetBossDefeatInfo, NetBossState } from './MultiplayerManager';
 
 interface LostWallet {
   id: string;
@@ -25,6 +38,8 @@ interface TrashItem {
 interface ActiveThief {
   rig: SDCharacterRig;
   beacon: THREE.Mesh;
+  tier: number;
+  rewardBase: number;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   velY: number;
@@ -38,13 +53,31 @@ interface ActiveThief {
   wanderTarget: THREE.Vector3;
 }
 
-interface ActiveBoss {
-  rig: SDCharacterRig;
+interface BossHazard {
+  mesh: THREE.Mesh;
+  position: THREE.Vector3;
+  kind: 'web' | 'venom';
+  life: number;
+  radius: number;
+}
+
+type BossAttackPhase = 'idle' | 'charge' | 'lunge' | 'spin' | 'exhausted';
+
+export interface ActiveBoss {
+  bossId: string;
+  bossType: BossType;
+  rig: BossRig;
   beacon: THREE.Mesh;
-  warningRing: THREE.Mesh;
+  warningCircle: THREE.Mesh;
+  warningLane: THREE.Mesh;
+  warningDonut: THREE.Group;
   level: number;
   rewardBase: number;
+  isShared: boolean;
+  isHost: boolean;
   position: THREE.Vector3;
+  targetNetPos: THREE.Vector3;
+  targetNetYaw: number;
   velocity: THREE.Vector3;
   velY: number;
   yaw: number;
@@ -54,11 +87,19 @@ interface ActiveBoss {
   knockedOut: boolean;
   koTimer: number;
   hitCooldown: number;
-  slamCooldown: number;
-  slamChargeTimer: number;
+  attackCooldown: number;
+  attackPhase: BossAttackPhase;
+  attackTimer: number;
+  attackMaxTimer: number;
+  attackX: number;
+  attackZ: number;
+  attackAngle: number;
+  attackProgress: number;
+  attackImpactFired: boolean;
   slamRadius: number;
   damageAccumulator: number;
   lifeTimer: number;
+  syncSendTimer: number;
 }
 
 interface CrosswalkQuest {
@@ -100,8 +141,29 @@ export interface MissionCallbacks {
   onOpenGacha: () => void;
   onCombatJuice: (shakeIntensity: number, hitStopSec: number) => void;
   onQuestEvent: (type: ActiveQuest['type'], amount?: number, absoluteValue?: number) => void;
-  onBossDamaged?: (damage: number) => void;
   isNightTime: () => boolean;
+  // Multiplayer Co-op Boss hooks
+  requestSpawnRoomBoss?: (level: number) => boolean;
+  sendBossSync?: (
+    payload: {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      lifeTimer: number;
+      attackPhase: string;
+      attackX: number;
+      attackZ: number;
+      attackAngle: number;
+      attackProgress: number;
+    },
+    hazards?: { x: number; z: number; kind: 'web' | 'venom' }[]
+  ) => void;
+  sendBossHit?: (damage: number, comboStep: number) => boolean;
+  sendBossArrest?: () => boolean;
+  sendBossDespawn?: () => void;
+  getAllPlayerPositions?: () => THREE.Vector3[];
+  getMyNetId?: () => string;
 }
 
 export class MissionManager {
@@ -117,6 +179,7 @@ export class MissionManager {
   trashItems: TrashItem[] = [];
   thief: ActiveThief | null = null;
   boss: ActiveBoss | null = null;
+  private bossHazards: BossHazard[] = [];
   crosswalkQuests: CrosswalkQuest[] = [];
   kittenQuest: KittenQuest | null = null;
 
@@ -125,7 +188,6 @@ export class MissionManager {
   carryingKitten = false;
   activeEscort: CrosswalkQuest | null = null;
 
-  // Good-Deed Combo Streak!
   streakCount = 0;
   streakTimer = 0;
 
@@ -134,6 +196,7 @@ export class MissionManager {
   private rushBannerTimer = 0;
   private rushBannerText = '';
   private bossHitPlayerThisFight = false;
+  private hazardHitCooldown = 0;
 
   private thiefRespawnTimer = 2.0;
   private walletRespawnTimer = 1.0;
@@ -176,7 +239,7 @@ export class MissionManager {
   }
 
   getMaxStreakDuration(): number {
-    return this.save.data.equippedPet === 'lucky_cat' ? 47 : 35;
+    return this.save.hasEquippedPet('lucky_cat') ? 47 : 35;
   }
 
   getStreakMultiplier(): number {
@@ -202,33 +265,39 @@ export class MissionManager {
 
     const streakMult = this.getStreakMultiplier();
     const nightBonus = this.cb.isNightTime()
-      ? this.save.data.equippedPet === 'owl'
+      ? this.save.hasEquippedPet('owl')
         ? 1.35
         : 1.2
       : 1.0;
-    const gravityMult = player.activeForm === 'gravity' ? 2.0 : 1.0;
+    const gravityMult = player.activeForm === 'gravity' || player.magnetBuffTimer > 0 ? 2.0 : 1.0;
 
     player.addFever(feverGain, this.save);
+    player.healHearts(1);
     return this.save.addGoodness(basePoints, streakMult * nightBonus * gravityMult * petExtraMult, true);
   }
 
   triggerBossEventNow(): void {
     if (this.boss) {
-      this.cb.onToast('🎩 บอสจอมโจรอยู่ในเมืองแล้ว! รีบไปปราบเลย!', 'alert');
+      const meta = BOSS_TYPE_META[this.boss.bossType];
+      this.cb.onToast(`${meta.icon} บอส ${meta.name} อยู่ในเมืองแล้ว! รีบไปช่วยกันปราบเลย!`, 'alert');
       return;
     }
     this.nextEventTimer = 75;
     this.nextEventIsBoss = false;
-    this.spawnBoss();
+    // Try shared room boss first; fall back to local boss if offline!
+    if (!this.cb.requestSpawnRoomBoss?.(this.save.data.bossLevel)) {
+      this.spawnLocalBoss();
+    }
   }
 
   getEventBannerInfo(): EventBannerInfo {
     if (this.boss) {
+      const meta = BOSS_TYPE_META[this.boss.bossType];
       return {
-        icon: '🎩',
+        icon: meta.icon,
         text: this.boss.knockedOut
-          ? `BOSS Lv.${this.boss.level} สลบแล้ว! กด [E] จับกุม (+${this.boss.rewardBase} ⭐)`
-          : `BOSS Lv.${this.boss.level} บุกเมือง! เหลือเวลา ${Math.ceil(this.boss.lifeTimer)} วิ`,
+          ? `${meta.name} Lv.${this.boss.level} สลบแล้ว! กด [E] จับ (+${this.boss.rewardBase} ⭐)`
+          : `${meta.name} Lv.${this.boss.level} บุกเมือง! (${Math.ceil(this.boss.lifeTimer)} วิ)`,
         mode: 'boss',
       };
     }
@@ -239,11 +308,13 @@ export class MissionManager {
         mode: 'rush',
       };
     }
+    const nextLv = this.save.data.bossLevel;
+    const nextMeta = BOSS_TYPE_META[BOSS_TYPE_ORDER[(nextLv - 1) % BOSS_TYPE_ORDER.length]];
     const label = this.nextEventIsBoss
-      ? `อีเวนต์บอสจอมโจร Lv.${this.save.data.bossLevel}`
+      ? `บอส ${nextMeta.icon} ${nextMeta.name} Lv.${nextLv}`
       : 'อีเวนต์ฝนเงินปลิว';
     return {
-      icon: this.nextEventIsBoss ? '🎩' : '💸',
+      icon: this.nextEventIsBoss ? nextMeta.icon : '💸',
       text: `${label}ใน ${Math.ceil(this.nextEventTimer)} วิ (คลิกเรียกบอสทันที!)`,
       mode: 'idle',
     };
@@ -305,9 +376,7 @@ export class MissionManager {
   }
 
   spawnRainbowBonusWallets(): void {
-    for (let i = 0; i < 3; i++) {
-      this.spawnWallet();
-    }
+    for (let i = 0; i < 3; i++) this.spawnWallet();
   }
 
   spawnDroppedWalletAt(x: number, z: number): void {
@@ -323,13 +392,6 @@ export class MissionManager {
       .add(new THREE.Vector3((Math.random() - 0.5) * 2.4, 0, (Math.random() - 0.5) * 2.4));
     this.spawnWallet(dropPos);
     return dropPos;
-  }
-
-  applyCoopBossDamage(damage: number, fromName: string): void {
-    if (!this.boss || this.boss.knockedOut) return;
-    this.boss.hp = Math.max(1, this.boss.hp - damage);
-    this.particles.spawnHitBurst(this.boss.position.clone().add(new THREE.Vector3(0, 1.8, 0)), false);
-    this.particles.spawnFloatingText(this.boss.position, `🤝 ${fromName} -${damage}`, 'pow');
   }
 
   private spawnCashWindRush(): void {
@@ -412,8 +474,11 @@ export class MissionManager {
 
   private spawnThief(): void {
     if (this.thief) return;
+    const tier = this.save.getDifficultyTier();
+    const maxHp = 6 + (tier - 1) * 2;
+    const rewardBase = 150 + (tier - 1) * 35;
     const spawn = this.world.alleySpawns[Math.floor(Math.random() * this.world.alleySpawns.length)].clone();
-    const rig = createSDCharacter({ archetype: 'thief' });
+    const rig = createSDCharacter({ archetype: 'thief', scale: Math.min(1.28, 1 + (tier - 1) * 0.04) });
     rig.root.position.copy(spawn);
     const beacon = this.createBeaconBeam(0xef4444);
     rig.root.add(beacon);
@@ -422,58 +487,7 @@ export class MissionManager {
     this.thief = {
       rig,
       beacon,
-      position: spawn,
-      velocity: new THREE.Vector3(),
-      velY: 0,
-      yaw: 0,
-      hp: 6,
-      maxHp: 6,
-      stunTimer: 0,
-      knockedOut: false,
-      koTimer: 0,
-      hitCooldown: 0,
-      wanderTarget: this.world.safeWalkSpots[Math.floor(Math.random() * this.world.safeWalkSpots.length)].clone(),
-    };
-
-    this.npcs.addSpeech('thief_speech', this.thief.position, 'ฮ่าๆ จับให้ได้สิเจ้าหนู!', 'danger', 3.5);
-    this.cb.onToast('🚨 มีโจรวิ่งราวโผล่ในเมือง! วิ่งไล่ต่อยคอมโบ 3 จังหวะให้สลบแล้วจับเลย!', 'alert');
-    this.audio.playAlert();
-  }
-
-  private spawnBoss(): void {
-    if (this.boss) return;
-    const level = this.save.data.bossLevel;
-    const maxHp = 12 + level * 5;
-    const rewardBase = 300 + level * 120;
-
-    const spawn = new THREE.Vector3(0, 0, -14);
-    const rig = createSDCharacter({ archetype: 'boss', scale: Math.min(1.85, 1.42 + (level - 1) * 0.08) });
-    rig.root.position.copy(spawn);
-    const beacon = this.createBeaconBeam(0xa855f7, 13);
-    rig.root.add(beacon);
-    this.scene.add(rig.root);
-
-    const slamRadius = Math.min(7.2, 5.2 + (level - 1) * 0.35);
-    const warningRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.4, slamRadius, 36),
-      new THREE.MeshBasicMaterial({
-        color: 0xef4444,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.48,
-      })
-    );
-    warningRing.rotation.x = -Math.PI / 2;
-    warningRing.position.set(spawn.x, 0.22, spawn.z);
-    warningRing.visible = false;
-    this.scene.add(warningRing);
-
-    this.bossHitPlayerThisFight = false;
-    this.boss = {
-      rig,
-      beacon,
-      warningRing,
-      level,
+      tier,
       rewardBase,
       position: spawn,
       velocity: new THREE.Vector3(),
@@ -485,29 +499,337 @@ export class MissionManager {
       knockedOut: false,
       koTimer: 0,
       hitCooldown: 0,
-      slamCooldown: Math.max(2.2, 3.6 - level * 0.2),
-      slamChargeTimer: 0,
-      slamRadius,
-      damageAccumulator: 0,
-      lifeTimer: 80,
+      wanderTarget: this.world.safeWalkSpots[Math.floor(Math.random() * this.world.safeWalkSpots.length)].clone(),
     };
 
-    // Lv.2+ Boss calls in a regular thief sidekick too!
-    if (level >= 2 && !this.thief) {
+    this.npcs.addSpeech('thief_speech', this.thief.position, `ฮ่าๆ โจร Lv.${tier} จับให้ได้สิ!`, 'danger', 3.5);
+    this.cb.onToast(`🚨 มีโจรวิ่งราว Lv.${tier} โผล่ในเมือง! วิ่งไล่ต่อยให้สลบรับ +${rewardBase} ⭐!`, 'alert');
+    this.audio.playAlert();
+  }
+
+  // =========================================================================
+  // 4-TYPE CO-OP & SOLO BOSS SPAWNING, SYNC & CLEANUP
+  // =========================================================================
+  private clearBossHazards(): void {
+    for (const h of this.bossHazards) {
+      this.scene.remove(h.mesh);
+    }
+    this.bossHazards = [];
+  }
+
+  private clearActiveBossMeshes(): void {
+    if (!this.boss) return;
+    this.scene.remove(this.boss.rig.root);
+    this.scene.remove(this.boss.warningCircle);
+    this.scene.remove(this.boss.warningLane);
+    this.scene.remove(this.boss.warningDonut);
+    this.clearBossHazards();
+    this.boss = null;
+  }
+
+  private createBossInstance(
+    bossId: string,
+    bossType: BossType,
+    level: number,
+    hp: number,
+    maxHp: number,
+    rewardBase: number,
+    isShared: boolean,
+    isHost: boolean,
+    spawnPos: THREE.Vector3,
+    lifeTimer = 90
+  ): void {
+    this.clearActiveBossMeshes();
+    const meta = BOSS_TYPE_META[bossType];
+    const rig = createBossRig(bossType, level);
+    rig.root.position.copy(spawnPos);
+    const beacon = this.createBeaconBeam(meta.beaconColor, 14);
+    rig.root.add(beacon);
+    this.scene.add(rig.root);
+
+    const slamRadius = bossType === 'bear' ? 3.8 : Math.min(7.2, 5.2 + (level - 1) * 0.35);
+
+    // 1. Circle Warning (Bandit Slam = red / Bear Tornado = orange)
+    const warningCircle = new THREE.Mesh(
+      new THREE.RingGeometry(0.4, slamRadius, 36),
+      new THREE.MeshBasicMaterial({
+        color: bossType === 'bear' ? 0xf97316 : 0xef4444,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.48,
+      })
+    );
+    warningCircle.rotation.x = -Math.PI / 2;
+    warningCircle.position.set(spawnPos.x, 0.22, spawnPos.z);
+    warningCircle.visible = false;
+    this.scene.add(warningCircle);
+
+    // 2. Rectangular Lunge Lane Warning (Snake Venom Strike — sidestep left/right!)
+    const laneGeo = new THREE.PlaneGeometry(3.4, 15.5);
+    laneGeo.rotateX(-Math.PI / 2);
+    laneGeo.translate(0, 0, 7.75); // extends forward along +Z
+    const warningLane = new THREE.Mesh(
+      laneGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x22c55e,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.45,
+      })
+    );
+    warningLane.position.set(spawnPos.x, 0.23, spawnPos.z);
+    warningLane.visible = false;
+    this.scene.add(warningLane);
+
+    // 3. Donut Ring Warning (Spider Web Ring — run INSIDE safe green center!)
+    const warningDonut = new THREE.Group();
+    const outerDanger = new THREE.Mesh(
+      new THREE.RingGeometry(3.3, 9.2, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0x9333ea,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.45,
+      })
+    );
+    outerDanger.rotation.x = -Math.PI / 2;
+    const innerSafe = new THREE.Mesh(
+      new THREE.RingGeometry(0.25, 3.15, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x22c55e,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.35,
+      })
+    );
+    innerSafe.rotation.x = -Math.PI / 2;
+    warningDonut.add(outerDanger, innerSafe);
+    warningDonut.position.set(spawnPos.x, 0.23, spawnPos.z);
+    warningDonut.visible = false;
+    this.scene.add(warningDonut);
+
+    this.bossHitPlayerThisFight = false;
+    this.boss = {
+      bossId,
+      bossType,
+      rig,
+      beacon,
+      warningCircle,
+      warningLane,
+      warningDonut,
+      level,
+      rewardBase,
+      isShared,
+      isHost,
+      position: spawnPos.clone(),
+      targetNetPos: spawnPos.clone(),
+      targetNetYaw: 0,
+      velocity: new THREE.Vector3(),
+      velY: 0,
+      yaw: 0,
+      hp,
+      maxHp,
+      stunTimer: 0,
+      knockedOut: hp <= 0,
+      koTimer: 18,
+      hitCooldown: 0,
+      attackCooldown: Math.max(1.8, 3.2 - level * 0.18),
+      attackPhase: 'idle',
+      attackTimer: 0,
+      attackMaxTimer: 1,
+      attackX: spawnPos.x,
+      attackZ: spawnPos.z,
+      attackAngle: 0,
+      attackProgress: 0,
+      attackImpactFired: false,
+      slamRadius,
+      damageAccumulator: 0,
+      lifeTimer,
+      syncSendTimer: 0,
+    };
+
+    if (level >= 3 && !this.thief) {
       this.spawnThief();
     }
 
     this.audio.playBossIntro();
     this.cb.onCombatJuice(0.45, 0);
-    this.particles.spawnCelebration(spawn);
+    this.particles.spawnCelebration(spawnPos);
     this.npcs.addSpeech(
       'boss_speech',
       this.boss.position,
-      `ฮ่าๆๆ จอมโจร Lv.${level} มาแล้ว! แปลงร่างมาสู้กันเลย!`,
+      `${meta.icon} ${meta.name} Lv.${level} บุกแล้ว! ${meta.dodgeHint}`,
       'danger',
       4.5
     );
-    this.cb.onToast(`🎩 BOSS EVENT Lv.${level}! จอมโจรทักซิโด้บุกกลางเมือง! ปราบรับ +${rewardBase} ⭐!`, 'bad');
+  }
+
+  private spawnLocalBoss(): void {
+    if (this.boss) return;
+    const level = this.save.data.bossLevel;
+    const diffTier = this.save.getDifficultyTier();
+    const bossType = BOSS_TYPE_ORDER[(level - 1) % BOSS_TYPE_ORDER.length];
+    const maxHp = 14 + level * 7 + (diffTier - 1) * 6;
+    const rewardBase = 320 + level * 140 + (diffTier - 1) * 40;
+    const meta = BOSS_TYPE_META[bossType];
+    this.createBossInstance(
+      this.nextId('local_boss'),
+      bossType,
+      level,
+      maxHp,
+      maxHp,
+      rewardBase,
+      false,
+      true,
+      new THREE.Vector3(0, 0, -14),
+      90
+    );
+    this.cb.onToast(
+      `${meta.icon} BOSS Lv.${level} ${meta.name} บุกเมือง! (${meta.dodgeHint}) รางวัล +${rewardBase} ⭐`,
+      'bad'
+    );
+  }
+
+  spawnSharedBoss(netBoss: NetBossState, playerCount: number): void {
+    const myId = this.cb.getMyNetId?.() ?? '';
+    const isHost = netBoss.hostId === myId;
+    const meta = BOSS_TYPE_META[netBoss.bossType];
+    this.createBossInstance(
+      netBoss.bossId,
+      netBoss.bossType,
+      netBoss.level,
+      netBoss.hp,
+      netBoss.maxHp,
+      netBoss.rewardBase,
+      true,
+      isHost,
+      new THREE.Vector3(netBoss.x, netBoss.y, netBoss.z),
+      netBoss.lifeTimer
+    );
+    if (netBoss.knockedOut && this.boss) {
+      this.boss.knockedOut = true;
+      this.boss.rig.setDizzy(true);
+    }
+    this.cb.onToast(
+      `🤝 CO-OP BOSS (${playerCount} คน)! ${meta.icon} ${meta.name} Lv.${netBoss.level} — ${meta.dodgeHint}`,
+      'bad'
+    );
+  }
+
+  setBossHost(hostId: string): void {
+    if (!this.boss || !this.boss.isShared) return;
+    const myId = this.cb.getMyNetId?.() ?? '';
+    this.boss.isHost = hostId === myId;
+  }
+
+  applyRemoteBossSync(netBoss: NetBossState, hazards: { x: number; z: number; kind: 'web' | 'venom' }[] | null): void {
+    if (!this.boss || this.boss.bossId !== netBoss.bossId || this.boss.isHost) return;
+    const prevPhase = this.boss.attackPhase;
+    this.boss.targetNetPos.set(netBoss.x, netBoss.y, netBoss.z);
+    this.boss.targetNetYaw = netBoss.yaw;
+    this.boss.lifeTimer = netBoss.lifeTimer;
+    this.boss.attackPhase = (netBoss.attackPhase as BossAttackPhase) || 'idle';
+    this.boss.attackX = netBoss.attackX;
+    this.boss.attackZ = netBoss.attackZ;
+    this.boss.attackAngle = netBoss.attackAngle;
+    this.boss.attackProgress = netBoss.attackProgress;
+    if (prevPhase !== this.boss.attackPhase) {
+      this.boss.attackImpactFired = false;
+    }
+
+    if (hazards && hazards.length > 0) {
+      // Sync any newly spawned ground hazard pools from Host
+      for (const hz of hazards) {
+        const exists = this.bossHazards.some(
+          (eh) => eh.kind === hz.kind && Math.hypot(eh.position.x - hz.x, eh.position.z - hz.z) < 1.2
+        );
+        if (!exists) {
+          this.spawnBossHazard(new THREE.Vector3(hz.x, 0, hz.z), hz.kind);
+        }
+      }
+    }
+  }
+
+  applyRemoteBossHp(hp: number, maxHp: number, fromId: string, fromName: string, damage: number): void {
+    if (!this.boss) return;
+    this.boss.hp = hp;
+    this.boss.maxHp = maxHp;
+    const myId = this.cb.getMyNetId?.() ?? '';
+    if (fromId !== myId) {
+      this.particles.spawnHitBurst(this.boss.position.clone().add(new THREE.Vector3(0, 1.8, 0)), false);
+      this.particles.spawnFloatingText(this.boss.position, `🤝 ${fromName} -${damage}`, 'pow');
+    }
+  }
+
+  applyRemoteBossKo(bossId: string): void {
+    if (!this.boss || this.boss.bossId !== bossId) return;
+    this.boss.hp = 0;
+    this.boss.knockedOut = true;
+    this.boss.attackPhase = 'idle';
+    this.hideBossTelegraphs(this.boss);
+    this.boss.rig.setDizzy(true);
+    const meta = BOSS_TYPE_META[this.boss.bossType];
+    this.npcs.addSpeech('boss_speech', this.boss.position, 'อ๊ากก มึนหัวจัง ยอมแล้ว!', 'good', 4.5);
+    this.cb.onToast(`💥 ${meta.icon} บอส Lv.${this.boss.level} สลบแล้ว! ใครก็ได้กด [E] จับกุมรับรางวัลทั้งห้อง!`, 'good');
+    this.audio.playWhistle();
+  }
+
+  applyRemoteBossDefeated(info: NetBossDefeatInfo, player: PlayerController): void {
+    const pos = this.boss ? this.boss.position.clone() : player.position.clone();
+    const meta = BOSS_TYPE_META[info.bossType];
+    const gained = this.rewardGoodDeed(info.rewardBase, player, 45);
+    this.save.data.stats.bossesDefeated += 1;
+    if (!this.bossHitPlayerThisFight) this.save.data.stats.bossNoHitWins += 1;
+    this.save.data.bossLevel = Math.max(this.save.data.bossLevel + 1, info.nextBossLevel);
+    this.save.save();
+
+    this.particles.spawnCelebration(pos);
+    this.particles.spawnCelebration(player.position);
+    this.particles.spawnFloatingText(player.position, `+${gained} ⭐ ปราบบอส Lv.${info.level}!`, 'good');
+    this.audio.playGoodDeed(this.streakCount + 2);
+    this.cb.onCombatJuice(0.5, 0);
+    player.triggerCheer();
+    this.cb.onToast(
+      `🏆 ปราบ ${meta.icon} ${meta.name} Lv.${info.level} สำเร็จ! รับ +${gained} ⭐ | 👑 MVP: ${info.mvpName} (${info.mvpDmg} DMG)`,
+      'good'
+    );
+    this.cb.onQuestEvent('defeat_boss', 1);
+    this.clearActiveBossMeshes();
+    this.cb.onScoreChanged();
+  }
+
+  applyRemoteBossDespawned(bossId: string): void {
+    if (!this.boss || this.boss.bossId !== bossId) return;
+    const meta = BOSS_TYPE_META[this.boss.bossType];
+    this.cb.onToast(`${meta.icon} บอส Lv.${this.boss.level} หนีหายไปแล้ว! รอรอบหน้ามาช่วยกันแก้มือนะ!`, 'alert');
+    this.clearActiveBossMeshes();
+  }
+
+  private spawnBossHazard(pos: THREE.Vector3, kind: 'web' | 'venom'): void {
+    const radius = kind === 'web' ? 2.3 : 2.1;
+    const mat = new THREE.MeshBasicMaterial({
+      color: kind === 'web' ? 0xf8fafc : 0x4ade80,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: kind === 'web' ? 0.72 : 0.62,
+    });
+    const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 18), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(pos.x, 0.2, pos.z);
+    this.scene.add(mesh);
+    this.bossHazards.push({
+      mesh,
+      position: pos.clone(),
+      kind,
+      life: kind === 'web' ? 9.5 : 7.0,
+      radius,
+    });
+  }
+
+  private hideBossTelegraphs(b: ActiveBoss): void {
+    b.warningCircle.visible = false;
+    b.warningLane.visible = false;
+    b.warningDonut.visible = false;
   }
 
   private spawnCrosswalkQuest(): void {
@@ -560,38 +882,47 @@ export class MissionManager {
     const { hitOrigin, radius, damage, isHeroGlove, comboStep, isDash, activeForm } = payload;
     const playerPos = player.position;
 
-    // 1. Check Boss Phantom Thief
+    // 1. Check Active Boss (Solo OR Co-op!)
     if (this.boss && !this.boss.knockedOut && this.boss.hitCooldown <= 0) {
       const dist = Math.hypot(this.boss.position.x - hitOrigin.x, this.boss.position.z - hitOrigin.z);
-      if (dist <= radius + 1.0) {
+      if (dist <= radius + 1.25) {
         this.boss.hitCooldown = activeForm === 'ninja' ? 0.12 : 0.2;
-        this.boss.hp = Math.max(0, this.boss.hp - damage);
-        this.boss.damageAccumulator += damage;
-        this.cb.onBossDamaged?.(damage);
-        this.boss.stunTimer = activeForm === 'hulk' || comboStep === 3 || isDash ? 0.55 : 0.25;
         player.addFever(5, this.save);
 
-        if (this.boss.slamChargeTimer > 0 && (comboStep === 3 || isDash || activeForm === 'hulk')) {
-          this.boss.slamChargeTimer = 0;
-          this.boss.warningRing.visible = false;
-          this.boss.slamCooldown = 4.2;
-          this.npcs.addSpeech('boss_speech', this.boss.position, 'เหวอ! โดนขัดท่าไม้ตาย!', 'good', 2.0);
+        if (this.boss.isShared) {
+          this.cb.sendBossHit?.(damage, comboStep);
+        } else {
+          this.boss.hp = Math.max(0, this.boss.hp - damage);
         }
 
-        const push = this.boss.position.clone().sub(playerPos).setY(0);
-        if (push.lengthSq() < 0.01) push.set(1, 0, 0);
-        push.normalize().multiplyScalar(activeForm === 'hulk' ? 15 : comboStep === 3 ? 11 : 6.5);
-        this.boss.velocity.copy(push);
-        if (comboStep === 3 || activeForm === 'hulk') {
-          this.boss.velY = activeForm === 'hulk' ? 11.5 : 9.2;
-        }
+        // Local knockback & interrupt on Host or Solo
+        if (this.boss.isHost) {
+          this.boss.damageAccumulator += damage;
+          if (this.boss.attackPhase !== 'spin') {
+            this.boss.stunTimer = activeForm === 'hulk' || comboStep === 3 || isDash ? 0.45 : 0.2;
+          }
+          if (this.boss.attackPhase === 'charge' && (comboStep === 3 || isDash || activeForm === 'hulk')) {
+            this.boss.attackPhase = 'idle';
+            this.hideBossTelegraphs(this.boss);
+            this.boss.attackCooldown = 3.8;
+            this.npcs.addSpeech('boss_speech', this.boss.position, 'เหวอ! โดนขัดท่าไม้ตาย!', 'good', 2.0);
+          }
 
-        if (this.boss.damageAccumulator >= 5) {
-          this.boss.damageAccumulator -= 5;
-          const dropSpot = this.boss.position
-            .clone()
-            .add(new THREE.Vector3((Math.random() - 0.5) * 4, 0, (Math.random() - 0.5) * 4));
-          this.spawnWallet(dropSpot);
+          const push = this.boss.position.clone().sub(playerPos).setY(0);
+          if (push.lengthSq() < 0.01) push.set(1, 0, 0);
+          push.normalize().multiplyScalar(activeForm === 'hulk' ? 12 : comboStep === 3 ? 9 : 5);
+          this.boss.velocity.copy(push);
+          if (comboStep === 3 || activeForm === 'hulk') {
+            this.boss.velY = activeForm === 'hulk' ? 9.5 : 7.5;
+          }
+
+          if (this.boss.damageAccumulator >= 6) {
+            this.boss.damageAccumulator -= 6;
+            const dropSpot = this.boss.position
+              .clone()
+              .add(new THREE.Vector3((Math.random() - 0.5) * 4, 0, (Math.random() - 0.5) * 4));
+            this.spawnWallet(dropSpot);
+          }
         }
 
         this.particles.spawnHitBurst(this.boss.position.clone().add(new THREE.Vector3(0, 1.8, 0)), true);
@@ -607,17 +938,17 @@ export class MissionManager {
                   : `POW! -${damage}`;
         this.particles.spawnFloatingText(this.boss.position, popLabel, 'pow');
         this.audio.playPunchHit(isHeroGlove || activeForm === 'hulk', comboStep);
-        this.cb.onCombatJuice(activeForm === 'hulk' ? 0.65 : comboStep === 3 ? 0.5 : 0.22, comboStep === 3 ? 0.05 : 0.02);
+        this.cb.onCombatJuice(activeForm === 'hulk' ? 0.6 : comboStep === 3 ? 0.48 : 0.22, comboStep === 3 ? 0.045 : 0.02);
 
-        if (this.boss.hp <= 0) {
+        if (!this.boss.isShared && this.boss.hp <= 0) {
           this.boss.knockedOut = true;
           this.boss.koTimer = 18;
-          this.boss.slamChargeTimer = 0;
-          this.boss.warningRing.visible = false;
-          this.boss.rig.setMood('dizzy');
+          this.boss.attackPhase = 'idle';
+          this.hideBossTelegraphs(this.boss);
           this.boss.rig.setDizzy(true);
+          const meta = BOSS_TYPE_META[this.boss.bossType];
           this.npcs.addSpeech('boss_speech', this.boss.position, 'ม่ายยย! หมัดฮีโร่แรงเกินไปแล้ว!', 'good', 4.5);
-          this.cb.onToast(`💥 บอส Lv.${this.boss.level} สลบแล้ว! รีบกด [E] จับกุมรับรางวัลใหญ่!`, 'good');
+          this.cb.onToast(`💥 ${meta.icon} บอส Lv.${this.boss.level} สลบแล้ว! กด [E] จับกุมรับ +${this.boss.rewardBase} ⭐!`, 'good');
           this.audio.playWhistle();
         }
         return true;
@@ -676,8 +1007,9 @@ export class MissionManager {
   }
 
   getPromptForPlayer(playerPos: THREE.Vector3): ActionPromptState | null {
-    if (this.boss && this.boss.knockedOut && playerPos.distanceTo(this.boss.position) < 4.0) {
-      return { key: 'E', text: `จับกุมบอส Lv.${this.boss.level}! (+${this.boss.rewardBase} ⭐)` };
+    if (this.boss && this.boss.knockedOut && playerPos.distanceTo(this.boss.position) < 4.4) {
+      const meta = BOSS_TYPE_META[this.boss.bossType];
+      return { key: 'E', text: `จับกุม ${meta.icon} ${meta.name} Lv.${this.boss.level}! (+${this.boss.rewardBase} ⭐)` };
     }
     if (this.thief && this.thief.knockedOut && playerPos.distanceTo(this.thief.position) < 3.2) {
       return { key: 'E', text: 'จับกุมโจร (+150 ⭐)' };
@@ -753,13 +1085,16 @@ export class MissionManager {
   handleInteract(player: PlayerController): void {
     const p = player.position;
 
-    // 1. Arrest knocked-out BOSS!
-    if (this.boss && this.boss.knockedOut && p.distanceTo(this.boss.position) < 4.2) {
+    // 1. Arrest knocked-out BOSS (Solo or Co-op)!
+    if (this.boss && this.boss.knockedOut && p.distanceTo(this.boss.position) < 4.5) {
+      if (this.boss.isShared) {
+        this.cb.sendBossArrest?.();
+        return;
+      }
+      const meta = BOSS_TYPE_META[this.boss.bossType];
       const gained = this.rewardGoodDeed(this.boss.rewardBase, player, 45);
       this.save.data.stats.bossesDefeated += 1;
-      if (!this.bossHitPlayerThisFight) {
-        this.save.data.stats.bossNoHitWins += 1;
-      }
+      if (!this.bossHitPlayerThisFight) this.save.data.stats.bossNoHitWins += 1;
       this.save.data.bossLevel += 1;
       this.save.save();
       this.particles.spawnCelebration(this.boss.position);
@@ -769,18 +1104,20 @@ export class MissionManager {
       this.audio.playGoodDeed(this.streakCount + 2);
       this.cb.onCombatJuice(0.5, 0);
       player.triggerCheer();
-      this.cb.onToast(`🏆 ปราบบอส Lv.${this.boss.level} สำเร็จ! รับ +${gained} ⭐ (รอบหน้าบอส Lv.${this.save.data.bossLevel}!)`, 'good');
+      const nextMeta = BOSS_TYPE_META[BOSS_TYPE_ORDER[(this.save.data.bossLevel - 1) % BOSS_TYPE_ORDER.length]];
+      this.cb.onToast(
+        `🏆 ปราบ ${meta.icon} ${meta.name} Lv.${this.boss.level} สำเร็จ! รับ +${gained} ⭐ (รอบหน้า: ${nextMeta.icon} Lv.${this.save.data.bossLevel}!)`,
+        'good'
+      );
       this.cb.onQuestEvent('defeat_boss', 1);
-      this.scene.remove(this.boss.rig.root);
-      this.scene.remove(this.boss.warningRing);
-      this.boss = null;
+      this.clearActiveBossMeshes();
       this.cb.onScoreChanged();
       return;
     }
 
     // 2. Arrest knocked-out thief
     if (this.thief && this.thief.knockedOut && p.distanceTo(this.thief.position) < 3.4) {
-      const gained = this.rewardGoodDeed(150, player, 28);
+      const gained = this.rewardGoodDeed(this.thief.rewardBase, player, 28);
       this.save.data.stats.thievesCaught += 1;
       this.save.save();
       this.particles.spawnCelebration(this.thief.position);
@@ -848,7 +1185,7 @@ export class MissionManager {
     // 5. Return carried wallets at Police Box
     if (this.carriedWallets > 0 && p.distanceTo(this.world.policeDropZone) < 3.8) {
       const count = this.carriedWallets;
-      const shibaBonus = this.save.data.equippedPet === 'shiba' ? 1.25 : 1.0;
+      const shibaBonus = this.save.hasEquippedPet('shiba') ? 1.25 : 1.0;
       const gained = this.rewardGoodDeed(count * 80, player, count * 18, shibaBonus);
       this.save.data.stats.moneyReturned += count;
       this.save.save();
@@ -889,7 +1226,7 @@ export class MissionManager {
       return;
     }
 
-    // 8. Start escorting crosswalk pedestrian
+    // 9. Start escorting crosswalk pedestrian
     if (!this.activeEscort) {
       for (const q of this.crosswalkQuests) {
         if (!q.escorting && p.distanceTo(q.position) < 3.2) {
@@ -911,7 +1248,7 @@ export class MissionManager {
       }
     }
 
-    // 9. Pickup wallet
+    // 10. Pickup wallet
     for (let i = 0; i < this.wallets.length; i++) {
       const w = this.wallets[i];
       if (p.distanceTo(w.position) < 2.8) {
@@ -920,7 +1257,7 @@ export class MissionManager {
       }
     }
 
-    // 10. Dispose carried trash in bin
+    // 11. Dispose carried trash in bin
     if (this.carriedTrash > 0) {
       for (const bin of this.world.trashBins) {
         if (p.distanceTo(bin.position) < 3.2) {
@@ -941,7 +1278,7 @@ export class MissionManager {
       }
     }
 
-    // 11. Pickup trash
+    // 12. Pickup trash
     for (let i = 0; i < this.trashItems.length; i++) {
       const t = this.trashItems[i];
       if (p.distanceTo(t.position) < 2.7) {
@@ -963,7 +1300,6 @@ export class MissionManager {
     this.save.data.stats.moneyStolen += 1;
     this.save.save();
 
-    // Instant Adrenaline Rush buff to outrun the police!
     player.triggerAdrenaline(hasSneaky ? 9.0 : 6.0);
     this.npcs.triggerTheftWanted(player.position, this.audio);
 
@@ -997,6 +1333,99 @@ export class MissionManager {
     this.cb.onToast('🗑️ เก็บขยะแล้ว! นำไปทิ้งถังขยะสีเขียวใกล้ๆ (+30 ⭐)', 'normal');
   }
 
+  getNearestEnemyForPets(playerPos: THREE.Vector3): THREE.Vector3 | null {
+    if (this.boss && !this.boss.knockedOut && playerPos.distanceTo(this.boss.position) < 16) {
+      return this.boss.position;
+    }
+    if (this.thief && !this.thief.knockedOut && playerPos.distanceTo(this.thief.position) < 15.5) {
+      return this.thief.position;
+    }
+    return null;
+  }
+
+  applyPetAttack(petId: PetId, _targetPos: THREE.Vector3, damage: number, player: PlayerController): void {
+    const petNames: Record<PetId, string> = {
+      none: '',
+      shiba: '🐕 โฮ่งกัด!',
+      lucky_cat: '🐈 เมี้ยวข่วน!',
+      owl: '🦉 ฮูกโฉบ!',
+      mini_dragon: '🐉 มังกรพ่นไฟ!',
+    };
+    const tag = `${petNames[petId]} -${damage}`;
+
+    if (this.boss && !this.boss.knockedOut && player.position.distanceTo(this.boss.position) < 17) {
+      if (this.boss.isShared) {
+        this.cb.sendBossHit?.(damage, 1);
+      } else {
+        this.boss.hp = Math.max(0, this.boss.hp - damage);
+        if (this.boss.hp <= 0) {
+          this.boss.knockedOut = true;
+          this.boss.koTimer = 18;
+          this.boss.attackPhase = 'idle';
+          this.hideBossTelegraphs(this.boss);
+          this.boss.rig.setDizzy(true);
+          this.audio.playWhistle();
+          this.cb.onToast(`💥 สัตว์เลี้ยงซัดบอส Lv.${this.boss.level} สลบแล้ว! กด [E] จับเลย!`, 'good');
+        }
+      }
+      this.particles.spawnFloatingText(this.boss.position, tag, 'pow');
+      this.audio.playPunchHit(petId === 'mini_dragon', 1);
+      return;
+    }
+
+    if (this.thief && !this.thief.knockedOut && player.position.distanceTo(this.thief.position) < 16.5) {
+      this.thief.hp = Math.max(0, this.thief.hp - damage);
+      this.thief.stunTimer = Math.max(this.thief.stunTimer, 0.25);
+      this.particles.spawnFloatingText(this.thief.position, tag, 'pow');
+      this.audio.playPunchHit(petId === 'mini_dragon', 1);
+      if (this.thief.hp <= 0) {
+        this.thief.knockedOut = true;
+        this.thief.koTimer = 14;
+        this.thief.rig.setMood('dizzy');
+        this.thief.rig.setDizzy(true);
+        this.audio.playWhistle();
+        this.cb.onToast('💥 สัตว์เลี้ยงช่วยซัดโจรสลบแล้ว! กด [E] จับกุมเลย!', 'good');
+      }
+    }
+  }
+
+  handleMischiefPropPunch(hitOrigin: THREE.Vector3, radius: number, playerPos: THREE.Vector3): boolean {
+    for (const prop of this.world.mischiefProps) {
+      if (prop.brokenTimer > 0) continue;
+      const dist = Math.hypot(prop.position.x - hitOrigin.x, prop.position.z - hitOrigin.z);
+      if (dist > radius + 1.15) continue;
+
+      prop.brokenTimer = 14;
+      this.breakStreak();
+      this.particles.spawnHitBurst(prop.position.clone().add(new THREE.Vector3(0, 1.1, 0)), true);
+      this.audio.playPunchHit(true, 2);
+
+      if (prop.kind === 'hydrant') {
+        if (prop.geyser) prop.geyser.visible = true;
+        this.save.data.reputation -= 25;
+        this.save.save();
+        this.npcs.addWantedHeat(1, playerPos, this.audio, false, 'เฮ้ย! พังหัวดับเพลิงทำไมเนี่ย!');
+        this.particles.spawnFloatingText(prop.position, '💦 พังหัวดับเพลิง! (-25 ชื่อเสียง)', 'bad');
+        this.cb.onToast('💦 คุณต่อยหัวดับเพลิงจนน้ำพุ่งกระจาย! (-25 ชื่อเสียง & ติดดาวตำรวจ!)', 'bad');
+      } else if (prop.kind === 'vending') {
+        prop.mesh.rotation.z = 0.16;
+        this.save.addStolenCash(45, 55);
+        this.npcs.addWantedHeat(1, playerPos, this.audio, true, 'หยุดนะ! ทุบตู้กดน้ำขโมยเหรียญ!');
+        this.particles.spawnFloatingText(prop.position, '+45 ⭐ ทุบตู้กดน้ำ! (-55 ชื่อเสียง)', 'pow');
+        this.cb.onToast('🥤 ทุบตู้กดน้ำขโมยเหรียญ +45 ⭐! (-55 ชื่อเสียง & ตำรวจไล่!)', 'bad');
+      } else if (prop.kind === 'bin') {
+        prop.mesh.rotation.z = 1.15;
+        this.save.data.reputation -= 20;
+        this.save.save();
+        this.particles.spawnFloatingText(prop.position, '🗑️ เตะถังขยะล้ม! (-20 ชื่อเสียง)', 'bad');
+        this.cb.onToast('🗑️ คุณเตะถังขยะล้มกระจาย! (-20 ชื่อเสียง)', 'bad');
+      }
+      this.cb.onScoreChanged();
+      return true;
+    }
+    return false;
+  }
+
   getNearestMissionTarget(playerPos: THREE.Vector3): THREE.Vector3 | null {
     if (this.boss) return this.boss.position;
     if (this.activeEscort) return this.activeEscort.goalPos;
@@ -1024,15 +1453,29 @@ export class MissionManager {
   update(dt: number, player: PlayerController, traffic: TrafficManager, colliders: BoxCollider[]): void {
     const now = performance.now() * 0.003;
     const isGravityForm = player.activeForm === 'gravity';
-    const hasMagnet = this.save.hasItem('cash_magnet') || isGravityForm;
-    const magnetRange = isGravityForm ? 24.0 : 9.5;
-    const magnetSpeed = isGravityForm ? 12.0 : 6.5;
+    const hasMagnet = this.save.hasItem('cash_magnet') || isGravityForm || player.magnetBuffTimer > 0;
+    const magnetRange = player.magnetBuffTimer > 0 ? 28.0 : isGravityForm ? 24.0 : 9.5;
+    const magnetSpeed = isGravityForm || player.magnetBuffTimer > 0 ? 12.5 : 6.5;
+
+    // Update broken mischief props recovery & geyser animations
+    for (const prop of this.world.mischiefProps) {
+      if (prop.brokenTimer > 0) {
+        prop.brokenTimer = Math.max(0, prop.brokenTimer - dt);
+        if (prop.geyser && prop.geyser.visible) {
+          prop.geyser.rotation.y += dt * 8;
+          prop.geyser.scale.y = 0.88 + Math.sin(now * 6) * 0.16;
+        }
+        if (prop.brokenTimer === 0) {
+          prop.mesh.rotation.z = 0;
+          if (prop.geyser) prop.geyser.visible = false;
+        }
+      }
+    }
+
+    if (this.hazardHitCooldown > 0) this.hazardHitCooldown -= dt;
 
     if (this.streakTimer > 0) {
-      // Gravity Star pauses streak decay!
-      if (!isGravityForm) {
-        this.streakTimer = Math.max(0, this.streakTimer - dt);
-      }
+      if (!isGravityForm) this.streakTimer = Math.max(0, this.streakTimer - dt);
       if (this.streakTimer === 0) this.streakCount = 0;
     }
     player.setStreakAura(this.streakCount >= 3);
@@ -1044,9 +1487,11 @@ export class MissionManager {
       this.nextEventTimer -= dt;
       if (this.nextEventTimer <= 0) {
         if (this.nextEventIsBoss) {
-          this.spawnBoss();
           this.nextEventIsBoss = false;
           this.nextEventTimer = 65;
+          if (!this.cb.requestSpawnRoomBoss?.(this.save.data.bossLevel)) {
+            this.spawnLocalBoss();
+          }
         } else {
           this.spawnCashWindRush();
           this.nextEventIsBoss = true;
@@ -1127,34 +1572,89 @@ export class MissionManager {
       if (this.thiefRespawnTimer <= 0) this.spawnThief();
     }
 
-    const dragonSlow = this.save.data.equippedPet === 'mini_dragon' ? 0.8 : 1.0;
+    const dragonSlow = this.save.hasEquippedPet('mini_dragon') ? 0.8 : 1.0;
+    this.updateBossHazards(dt, player);
     this.updateBoss(dt, player, colliders, dragonSlow);
     this.updateThief(dt, player, colliders, dragonSlow, traffic);
     this.updateCrosswalks(dt, player, traffic);
   }
 
+  private updateBossHazards(dt: number, player: PlayerController): void {
+    for (let i = this.bossHazards.length - 1; i >= 0; i--) {
+      const h = this.bossHazards[i];
+      h.life -= dt;
+      if (h.life <= 0) {
+        this.scene.remove(h.mesh);
+        this.bossHazards.splice(i, 1);
+        continue;
+      }
+      const dist = Math.hypot(player.position.x - h.position.x, player.position.z - h.position.z);
+      if (dist < h.radius && player.position.y < 0.55) {
+        if (h.kind === 'web') {
+          player.applyWebSlow(1.8, this.particles);
+        } else if (h.kind === 'venom' && this.hazardHitCooldown <= 0) {
+          this.hazardHitCooldown = 1.4;
+          if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+          player.applyBossKnockback(h.position, this.particles, this.audio, '🐍 โอ๊ย! เหยียบบ่อพิษงู!');
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // 4-BOSS DISTINCT AI + TELEGRAPH + CO-OP SYNC LOOP!
+  // =========================================================================
   private updateBoss(dt: number, player: PlayerController, colliders: BoxCollider[], slowMult: number): void {
     const b = this.boss;
     if (!b) return;
     if (b.hitCooldown > 0) b.hitCooldown -= dt;
 
+    // --- NON-HOST CLIENT (Smooth visual mirror + local dodge check!) ---
+    if (b.isShared && !b.isHost) {
+      b.position.lerp(b.targetNetPos, Math.min(1, dt * 14));
+      b.yaw = lerpAngle(b.yaw, b.targetNetYaw, Math.min(1, dt * 14));
+      b.rig.root.position.copy(b.position);
+      b.rig.root.rotation.y = b.yaw;
+
+      if (b.knockedOut) {
+        this.hideBossTelegraphs(b);
+        b.rig.animate(dt, 0, false, true, 'none');
+        return;
+      }
+
+      this.renderBossTelegraph(b);
+      this.checkLocalPlayerDodgeHit(b, player);
+
+      const special: 'none' | 'charge' | 'spin' | 'lunge' =
+        b.attackPhase === 'charge'
+          ? 'charge'
+          : b.attackPhase === 'spin'
+            ? 'spin'
+            : b.attackPhase === 'lunge'
+              ? 'lunge'
+              : 'none';
+      b.rig.animate(dt, 0.7, b.position.y > 0.1, b.attackPhase === 'exhausted', special);
+      return;
+    }
+
+    // --- HOST OR SOLO BOSS AI ---
     if (b.position.y > 0 || b.velY > 0) {
       b.velY -= 24 * dt;
       b.position.y = Math.max(0, b.position.y + b.velY * dt);
       if (b.position.y === 0) b.velY = 0;
     }
 
-    const limit = this.world.worldHalfSize - 3.0;
+    const limit = this.world.worldHalfSize - 3.2;
 
     if (b.knockedOut) {
+      this.hideBossTelegraphs(b);
       b.koTimer -= dt;
       b.rig.root.position.copy(b.position);
-      b.rig.animate(dt, 0, false, 0, true);
-      if (b.koTimer <= 0) {
+      b.rig.animate(dt, 0, false, true, 'none');
+      if (!b.isShared && b.koTimer <= 0) {
         b.knockedOut = false;
         b.hp = Math.round(b.maxHp * 0.35);
         b.rig.setDizzy(false);
-        b.rig.setMood('thief');
         this.npcs.addSpeech('boss_speech', b.position, 'ฟื้นแล้ว! ยังจับฉันไม่ได้หรอก!', 'danger', 2.4);
       }
       return;
@@ -1162,92 +1662,348 @@ export class MissionManager {
 
     b.lifeTimer -= dt;
     if (b.lifeTimer <= 0) {
-      this.cb.onToast(`🎩 บอส Lv.${b.level} หนีหายไปในเงามืดแล้ว! รอรอบหน้ามาแก้มือนะ!`, 'alert');
-      this.scene.remove(b.rig.root);
-      this.scene.remove(b.warningRing);
-      this.boss = null;
-      return;
-    }
-
-    if (b.stunTimer > 0) {
-      b.stunTimer -= dt;
-      const nx = b.position.x + b.velocity.x * dt;
-      const nz = b.position.z + b.velocity.z * dt;
-      if (!collidesWithBoxes(nx, b.position.z, 0.8, colliders)) b.position.x = nx;
-      if (!collidesWithBoxes(b.position.x, nz, 0.8, colliders)) b.position.z = nz;
-      b.velocity.multiplyScalar(Math.max(0, 1 - dt * 5.5));
-      b.position.x = Math.max(-limit, Math.min(limit, b.position.x));
-      b.position.z = Math.max(-limit, Math.min(limit, b.position.z));
-      b.rig.root.position.copy(b.position);
-      b.rig.animate(dt, 0, b.position.y > 0.1, 0, true);
-      return;
-    }
-
-    if (b.slamChargeTimer > 0) {
-      b.slamChargeTimer -= dt;
-      const progress = 1 - Math.max(0, b.slamChargeTimer / 1.15);
-      b.warningRing.visible = true;
-      b.warningRing.position.set(b.position.x, 0.22, b.position.z);
-      b.warningRing.scale.setScalar(0.25 + progress * 0.75);
-      b.rig.root.position.set(b.position.x, b.position.y + Math.sin(progress * Math.PI) * 2.2, b.position.z);
-      b.rig.animate(dt, 0, true, 0, false);
-
-      if (b.slamChargeTimer <= 0) {
-        b.warningRing.visible = false;
-        b.slamCooldown = Math.max(2.6, 4.6 - b.level * 0.25);
-        this.audio.playBossSlam();
-        this.cb.onCombatJuice(0.6, 0);
-        this.particles.spawnHitBurst(b.position.clone().add(new THREE.Vector3(0, 0.5, 0)), true);
-        this.particles.spawnHitBurst(b.position.clone().add(new THREE.Vector3(2.2, 0.4, 0)), true);
-        this.particles.spawnHitBurst(b.position.clone().add(new THREE.Vector3(-2.2, 0.4, 0)), true);
-
-        const distToPlayer = Math.hypot(player.position.x - b.position.x, player.position.z - b.position.z);
-        if (distToPlayer <= b.slamRadius && player.position.y < 1.35) {
-          if (player.activeForm !== 'hulk') {
-            this.bossHitPlayerThisFight = true;
-          }
-          player.applyBossKnockback(b.position, this.particles, this.audio);
-        }
+      if (b.isShared) {
+        this.cb.sendBossDespawn?.();
+      } else {
+        const meta = BOSS_TYPE_META[b.bossType];
+        this.cb.onToast(`${meta.icon} บอส Lv.${b.level} หนีหายไปแล้ว! รอรอบหน้ามาแก้มือนะ!`, 'alert');
+        this.clearActiveBossMeshes();
       }
       return;
     }
 
-    if (b.slamCooldown > 0) b.slamCooldown -= dt;
+    // Pick nearest player among ALL friends in the room!
+    const allPlayers = this.cb.getAllPlayerPositions?.() ?? [player.position];
+    let targetPlayerPos = player.position;
+    let nearestDist = Infinity;
+    for (const pp of allPlayers) {
+      const d = Math.hypot(pp.x - b.position.x, pp.z - b.position.z);
+      if (d < nearestDist) {
+        nearestDist = d;
+        targetPlayerPos = pp;
+      }
+    }
 
-    const toPlayer = player.position.clone().sub(b.position).setY(0);
-    const dist = toPlayer.length();
-
-    if (dist < 6.4 && b.slamCooldown <= 0 && b.position.y <= 0.05) {
-      b.slamChargeTimer = 1.15;
-      this.npcs.addSpeech('boss_speech', b.position, 'รับคลื่นกระแทกไปซะ! (กระโดดหลบเร็ว!)', 'danger', 1.4);
-      this.audio.playAlert();
+    if (b.stunTimer > 0 && b.attackPhase === 'idle') {
+      b.stunTimer -= dt;
+      const nx = b.position.x + b.velocity.x * dt;
+      const nz = b.position.z + b.velocity.z * dt;
+      if (!collidesWithBoxes(nx, b.position.z, 0.9, colliders)) b.position.x = nx;
+      if (!collidesWithBoxes(b.position.x, nz, 0.9, colliders)) b.position.z = nz;
+      b.velocity.multiplyScalar(Math.max(0, 1 - dt * 5.5));
+      b.position.x = Math.max(-limit, Math.min(limit, b.position.x));
+      b.position.z = Math.max(-limit, Math.min(limit, b.position.z));
+      b.rig.root.position.copy(b.position);
+      b.rig.animate(dt, 0, b.position.y > 0.1, true, 'none');
+      this.maybeSyncBoss(dt, b);
       return;
     }
 
+    const newlySpawnedHazards: { x: number; z: number; kind: 'web' | 'venom' }[] = [];
+    const speedBonus = Math.min(1.45, 1 + (b.level - 1) * 0.08) * slowMult;
+
+    // --- ACTIVE SPECIAL ATTACK STATE MACHINE ---
+    if (b.attackPhase === 'charge') {
+      b.attackTimer -= dt;
+      b.attackProgress = 1 - Math.max(0, b.attackTimer / Math.max(0.01, b.attackMaxTimer));
+      this.renderBossTelegraph(b);
+
+      if (b.bossType === 'bandit') {
+        b.rig.root.position.set(b.position.x, b.position.y + Math.sin(b.attackProgress * Math.PI) * 2.2, b.position.z);
+      } else {
+        b.rig.root.position.copy(b.position);
+      }
+      b.rig.root.rotation.y = b.attackAngle;
+      b.rig.animate(dt, 0, b.bossType === 'bandit', false, 'charge');
+
+      if (b.attackTimer <= 0) {
+        this.executeChargedBossAttack(b, player, newlySpawnedHazards);
+      }
+      this.maybeSyncBoss(dt, b, newlySpawnedHazards);
+      return;
+    }
+
+    if (b.attackPhase === 'lunge') {
+      // 🐍 Giant Snake Lightning Venom Strike along the lane!
+      b.attackTimer -= dt;
+      b.attackProgress = 1 - Math.max(0, b.attackTimer / Math.max(0.01, b.attackMaxTimer));
+      const lungeSpeed = 24 * speedBonus;
+      const nx = b.position.x + Math.sin(b.attackAngle) * lungeSpeed * dt;
+      const nz = b.position.z + Math.cos(b.attackAngle) * lungeSpeed * dt;
+      if (!collidesWithBoxes(nx, b.position.z, 0.9, colliders)) b.position.x = nx;
+      if (!collidesWithBoxes(b.position.x, nz, 0.9, colliders)) b.position.z = nz;
+      b.position.x = Math.max(-limit, Math.min(limit, b.position.x));
+      b.position.z = Math.max(-limit, Math.min(limit, b.position.z));
+      b.rig.root.position.copy(b.position);
+      b.rig.root.rotation.y = b.attackAngle;
+      b.rig.animate(dt, 1.5, false, false, 'lunge');
+
+      // Check Snake bite hit!
+      const distP = Math.hypot(player.position.x - b.position.x, player.position.z - b.position.z);
+      if (distP < 2.25) {
+        if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+        player.applyBossKnockback(b.position, this.particles, this.audio, '🐍 โอ๊ย! โดนงูยักษ์พุ่งฉก!');
+      }
+
+      if (b.attackTimer <= 0) {
+        b.attackPhase = 'idle';
+        this.hideBossTelegraphs(b);
+        b.attackCooldown = Math.max(2.0, 3.8 - b.level * 0.22);
+        // Drop a venom puddle at end of lunge!
+        this.spawnBossHazard(b.position, 'venom');
+        newlySpawnedHazards.push({ x: b.position.x, z: b.position.z, kind: 'venom' });
+      }
+      this.maybeSyncBoss(dt, b, newlySpawnedHazards);
+      return;
+    }
+
+    if (b.attackPhase === 'spin') {
+      // 🐻 Rampaging Bear Spinning Tornado Chase!
+      b.attackTimer -= dt;
+      b.attackProgress = 1 - Math.max(0, b.attackTimer / Math.max(0.01, b.attackMaxTimer));
+      const toT = targetPlayerPos.clone().sub(b.position).setY(0);
+      if (toT.length() > 0.3) {
+        toT.normalize();
+        const spinSpd = 7.6 * speedBonus;
+        const nx = b.position.x + toT.x * spinSpd * dt;
+        const nz = b.position.z + toT.z * spinSpd * dt;
+        if (!collidesWithBoxes(nx, b.position.z, 1.0, colliders)) b.position.x = nx;
+        if (!collidesWithBoxes(b.position.x, nz, 1.0, colliders)) b.position.z = nz;
+        b.position.x = Math.max(-limit, Math.min(limit, b.position.x));
+        b.position.z = Math.max(-limit, Math.min(limit, b.position.z));
+      }
+      b.attackX = b.position.x;
+      b.attackZ = b.position.z;
+      this.renderBossTelegraph(b);
+      b.rig.root.position.copy(b.position);
+      b.rig.animate(dt, 1.3, false, false, 'spin');
+
+      const distP = Math.hypot(player.position.x - b.position.x, player.position.z - b.position.z);
+      if (distP < 3.45) {
+        if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+        player.applyBossKnockback(b.position, this.particles, this.audio, '🐻 โดนหมีพายุหมุนซัดปลิว!');
+      }
+
+      if (b.attackTimer <= 0) {
+        // Exhausted punish window!
+        b.attackPhase = 'exhausted';
+        b.attackMaxTimer = 2.2;
+        b.attackTimer = 2.2;
+        this.hideBossTelegraphs(b);
+        b.rig.setDizzy(true);
+        this.npcs.addSpeech('boss_speech', b.position, 'อู้ว... หมุนจนเวียนหัวแล้ว! (รีบเข้าไปรุมต่อยเลย!)', 'good', 2.2);
+      }
+      this.maybeSyncBoss(dt, b);
+      return;
+    }
+
+    if (b.attackPhase === 'exhausted') {
+      b.attackTimer -= dt;
+      b.rig.root.position.copy(b.position);
+      b.rig.animate(dt, 0, false, true, 'none');
+      if (b.attackTimer <= 0) {
+        b.attackPhase = 'idle';
+        b.rig.setDizzy(false);
+        b.attackCooldown = Math.max(2.2, 4.0 - b.level * 0.22);
+      }
+      this.maybeSyncBoss(dt, b);
+      return;
+    }
+
+    // --- IDLE CHASE & TRIGGER NEXT SIGNATURE ATTACK ---
+    this.hideBossTelegraphs(b);
+    if (b.attackCooldown > 0) b.attackCooldown -= dt;
+
+    const toTarget = targetPlayerPos.clone().sub(b.position).setY(0);
+    const dist = toTarget.length();
+    const triggerRange = b.bossType === 'snake' ? 14.5 : b.bossType === 'spider' ? 11.5 : 7.2;
+
+    if (dist < triggerRange && b.attackCooldown <= 0 && b.position.y <= 0.05) {
+      b.attackPhase = 'charge';
+      b.attackX = b.position.x;
+      b.attackZ = b.position.z;
+      b.attackAngle = Math.atan2(toTarget.x, toTarget.z);
+      b.attackImpactFired = false;
+      b.attackMaxTimer = Math.max(0.75, (b.bossType === 'bear' ? 0.85 : 1.1) - (b.level - 1) * 0.05);
+      b.attackTimer = b.attackMaxTimer;
+      b.attackProgress = 0;
+
+      const warnLines: Record<BossType, string> = {
+        bandit: '🎩 รับคลื่นกระแทกไปซะ! (กระโดด [Space] หลบเร็ว!)',
+        snake: '🐍 ฟ่อออ! เตรียมพุ่งฉกเส้นตรง! (หลบออกด้านข้าง!)',
+        spider: '🕷️ ปล่อยแหวนใยแมงมุม! (รีบวิ่งเข้าวงกลมสีเขียวตรงกลาง!)',
+        bear: '🐻 โฮก!! เตรียมพายุหมุนหมีคลั่ง! (วิ่งหนีห่างๆ ก่อน!)',
+      };
+      this.npcs.addSpeech('boss_speech', b.position, warnLines[b.bossType], 'danger', 1.6);
+      this.audio.playAlert();
+      this.maybeSyncBoss(dt, b);
+      return;
+    }
+
+    // Chase nearest player
     let moveDir = new THREE.Vector3();
-    let speed = 5.6 * slowMult;
-    if (dist < 14 && dist > 4.2) {
-      moveDir.copy(toPlayer).normalize();
-      speed = 6.2 * slowMult;
-    } else if (dist <= 4.2) {
-      moveDir.set(-toPlayer.z, 0, toPlayer.x).normalize();
-      speed = 4.8 * slowMult;
+    let speed = 5.4 * speedBonus;
+    if (dist < 18 && dist > 3.6) {
+      moveDir.copy(toTarget).normalize();
+      speed = 6.1 * speedBonus;
+    } else if (dist <= 3.6) {
+      moveDir.set(-toTarget.z, 0, toTarget.x).normalize();
+      speed = 4.6 * speedBonus;
     } else {
       const t = performance.now() * 0.0005;
-      const target = new THREE.Vector3(Math.cos(t) * 14, 0, Math.sin(t) * 14);
-      moveDir.copy(target.sub(b.position).setY(0)).normalize();
+      const patrol = new THREE.Vector3(Math.cos(t) * 14, 0, Math.sin(t) * 14);
+      moveDir.copy(patrol.sub(b.position).setY(0)).normalize();
     }
 
     const nx = b.position.x + moveDir.x * speed * dt;
     const nz = b.position.z + moveDir.z * speed * dt;
-    if (!collidesWithBoxes(nx, b.position.z, 0.8, colliders)) b.position.x = nx;
-    if (!collidesWithBoxes(b.position.x, nz, 0.8, colliders)) b.position.z = nz;
+    if (!collidesWithBoxes(nx, b.position.z, 0.9, colliders)) b.position.x = nx;
+    if (!collidesWithBoxes(b.position.x, nz, 0.9, colliders)) b.position.z = nz;
     b.position.x = Math.max(-limit, Math.min(limit, b.position.x));
     b.position.z = Math.max(-limit, Math.min(limit, b.position.z));
     b.yaw = lerpAngle(b.yaw, Math.atan2(moveDir.x, moveDir.z), Math.min(1, dt * 8));
     b.rig.root.position.copy(b.position);
     b.rig.root.rotation.y = b.yaw;
-    b.rig.animate(dt, speed / 7.5, b.position.y > 0.1, 0, false);
+    b.rig.animate(dt, speed / 7.5, b.position.y > 0.1, false, 'none');
+
+    this.maybeSyncBoss(dt, b);
+  }
+
+  private executeChargedBossAttack(
+    b: ActiveBoss,
+    player: PlayerController,
+    newlySpawnedHazards: { x: number; z: number; kind: 'web' | 'venom' }[]
+  ): void {
+    if (b.bossType === 'bandit') {
+      // 🎩 Ground Slam (Jump Space to dodge!)
+      b.attackPhase = 'idle';
+      this.hideBossTelegraphs(b);
+      b.attackCooldown = Math.max(2.2, 4.4 - b.level * 0.25);
+      this.audio.playBossSlam();
+      this.cb.onCombatJuice(0.58, 0);
+      this.particles.spawnHitBurst(b.position.clone().add(new THREE.Vector3(0, 0.5, 0)), true);
+      const distP = Math.hypot(player.position.x - b.position.x, player.position.z - b.position.z);
+      if (distP <= b.slamRadius && player.position.y < 1.35) {
+        if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+        player.applyBossKnockback(b.position, this.particles, this.audio, '🎩 โอ๊ย! ลืมกระโดดหลบคลื่นกระแทก!');
+      }
+    } else if (b.bossType === 'snake') {
+      // 🐍 Launch into fast forward Venom Lunge!
+      b.attackPhase = 'lunge';
+      b.attackMaxTimer = 0.58;
+      b.attackTimer = 0.58;
+      b.warningLane.visible = false;
+      this.audio.playDash();
+    } else if (b.bossType === 'spider') {
+      // 🕷️ Donut Ring Explosion (Safe INSIDE < 3.2m or OUTSIDE > 9.2m) + Spawn Sticky Webs!
+      b.attackPhase = 'idle';
+      this.hideBossTelegraphs(b);
+      b.attackCooldown = Math.max(2.4, 4.5 - b.level * 0.22);
+      this.audio.playBossSlam();
+      this.cb.onCombatJuice(0.52, 0);
+      for (let i = 0; i < 3; i++) {
+        const ang = b.attackAngle + (i - 1) * 1.1;
+        const rad = 4.5 + Math.random() * 2.5;
+        const wp = new THREE.Vector3(b.position.x + Math.sin(ang) * rad, 0, b.position.z + Math.cos(ang) * rad);
+        this.spawnBossHazard(wp, 'web');
+        newlySpawnedHazards.push({ x: wp.x, z: wp.z, kind: 'web' });
+      }
+      const distP = Math.hypot(player.position.x - b.position.x, player.position.z - b.position.z);
+      if (distP > 3.2 && distP < 9.2) {
+        if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+        player.applyBossKnockback(b.position, this.particles, this.audio, '🕷️ โอ๊ย! โดนแหวนใย! ต้องเข้าวงในสีเขียว!');
+      }
+    } else if (b.bossType === 'bear') {
+      // 🐻 Launch into Spinning Bear Tornado!
+      b.attackPhase = 'spin';
+      b.attackMaxTimer = 2.6;
+      b.attackTimer = 2.6;
+      this.audio.playBossIntro();
+    }
+  }
+
+  private renderBossTelegraph(b: ActiveBoss): void {
+    this.hideBossTelegraphs(b);
+    if (b.attackPhase === 'charge') {
+      if (b.bossType === 'bandit') {
+        b.warningCircle.visible = true;
+        b.warningCircle.position.set(b.attackX, 0.22, b.attackZ);
+        b.warningCircle.scale.setScalar(0.25 + b.attackProgress * 0.75);
+      } else if (b.bossType === 'snake') {
+        b.warningLane.visible = true;
+        b.warningLane.position.set(b.attackX, 0.23, b.attackZ);
+        b.warningLane.rotation.y = b.attackAngle;
+        (b.warningLane.material as THREE.MeshBasicMaterial).color.setHex(
+          b.attackProgress > 0.7 ? 0xef4444 : 0x22c55e
+        );
+      } else if (b.bossType === 'spider') {
+        b.warningDonut.visible = true;
+        b.warningDonut.position.set(b.attackX, 0.23, b.attackZ);
+        b.warningDonut.scale.setScalar(0.85 + b.attackProgress * 0.15);
+      } else if (b.bossType === 'bear') {
+        b.warningCircle.visible = true;
+        b.warningCircle.position.set(b.position.x, 0.22, b.position.z);
+        b.warningCircle.scale.setScalar(0.4 + b.attackProgress * 0.6);
+      }
+    } else if (b.attackPhase === 'spin' && b.bossType === 'bear') {
+      b.warningCircle.visible = true;
+      b.warningCircle.position.set(b.position.x, 0.22, b.position.z);
+      b.warningCircle.scale.setScalar(1.0);
+    }
+  }
+
+  private checkLocalPlayerDodgeHit(b: ActiveBoss, player: PlayerController): void {
+    // For Non-Host Co-op clients, evaluate dodge when synced attack finishes/runs!
+    if (b.attackPhase === 'lunge' && b.bossType === 'snake') {
+      const d = Math.hypot(player.position.x - b.position.x, player.position.z - b.position.z);
+      if (d < 2.25) {
+        if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+        player.applyBossKnockback(b.position, this.particles, this.audio, '🐍 โอ๊ย! โดนงูยักษ์พุ่งฉก!');
+      }
+    } else if (b.attackPhase === 'spin' && b.bossType === 'bear') {
+      const d = Math.hypot(player.position.x - b.position.x, player.position.z - b.position.z);
+      if (d < 3.45) {
+        if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+        player.applyBossKnockback(b.position, this.particles, this.audio, '🐻 โดนหมีพายุหมุนซัดปลิว!');
+      }
+    } else if (b.attackPhase === 'charge' && b.attackProgress >= 0.92 && !b.attackImpactFired) {
+      b.attackImpactFired = true;
+      const d = Math.hypot(player.position.x - b.attackX, player.position.z - b.attackZ);
+      if (b.bossType === 'bandit' && d <= b.slamRadius && player.position.y < 1.35) {
+        if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+        player.applyBossKnockback(b.position, this.particles, this.audio, '🎩 โอ๊ย! ลืมกระโดดหลบคลื่นกระแทก!');
+      } else if (b.bossType === 'spider' && d > 3.2 && d < 9.2) {
+        if (player.activeForm !== 'hulk') this.bossHitPlayerThisFight = true;
+        player.applyBossKnockback(b.position, this.particles, this.audio, '🕷️ โอ๊ย! โดนแหวนใย! ต้องเข้าวงในสีเขียว!');
+      }
+    }
+  }
+
+  private maybeSyncBoss(
+    dt: number,
+    b: ActiveBoss,
+    hazards?: { x: number; z: number; kind: 'web' | 'venom' }[]
+  ): void {
+    if (!b.isShared || !b.isHost) return;
+    b.syncSendTimer -= dt;
+    if (b.syncSendTimer <= 0 || (hazards && hazards.length > 0)) {
+      b.syncSendTimer = 0.065;
+      this.cb.sendBossSync?.(
+        {
+          x: Number(b.position.x.toFixed(2)),
+          y: Number(b.position.y.toFixed(2)),
+          z: Number(b.position.z.toFixed(2)),
+          yaw: Number(b.yaw.toFixed(3)),
+          lifeTimer: Number(b.lifeTimer.toFixed(1)),
+          attackPhase: b.attackPhase,
+          attackX: Number(b.attackX.toFixed(2)),
+          attackZ: Number(b.attackZ.toFixed(2)),
+          attackAngle: Number(b.attackAngle.toFixed(3)),
+          attackProgress: Number(b.attackProgress.toFixed(2)),
+        },
+        hazards && hazards.length > 0 ? hazards : undefined
+      );
+    }
   }
 
   private updateThief(
@@ -1267,7 +2023,6 @@ export class MissionManager {
       if (t.position.y === 0) t.velY = 0;
     }
 
-    // Cartoon car collision for fleeing Thief!
     if (!t.knockedOut && t.hitCooldown <= 0 && t.position.y < 1.2) {
       const carBump = traffic.checkCarBump(t.position, 0.95);
       if (carBump) {
@@ -1327,10 +2082,11 @@ export class MissionManager {
     const distToPlayer = toPlayer.length();
 
     let moveDir = new THREE.Vector3();
-    let speed = 5.4 * slowMult;
+    const tierSpeedBoost = 1 + (t.tier - 1) * 0.06;
+    let speed = 5.4 * slowMult * tierSpeedBoost;
 
     if (distToPlayer < 16) {
-      speed = 6.9 * slowMult;
+      speed = 6.9 * slowMult * tierSpeedBoost;
       const flee = t.position.clone().sub(player.position).setY(0).normalize();
       const towardCenter = t.position.clone().multiplyScalar(-1).setY(0).normalize();
       moveDir.copy(flee).addScaledVector(towardCenter, 0.35).normalize();
@@ -1455,7 +2211,7 @@ export class MissionManager {
       blips.push({ x: this.thief.position.x, z: this.thief.position.z, color: '#ef4444', radius: 5.2, pulse: true });
     }
     if (this.boss) {
-      blips.push({ x: this.boss.position.x, z: this.boss.position.z, color: '#a855f7', radius: 7.2, pulse: true });
+      blips.push({ x: this.boss.position.x, z: this.boss.position.z, color: '#a855f7', radius: 7.4, pulse: true });
     }
     return blips;
   }
@@ -1533,17 +2289,20 @@ export class MissionManager {
       labels.push({
         id: 'lbl_thief',
         position: this.thief.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
-        text: this.thief.knockedOut ? '💫 กด [E] จับโจร!' : `🦹‍♂️ โจร (${this.thief.hp}/${this.thief.maxHp})`,
+        text: this.thief.knockedOut
+          ? `💫 กด [E] จับโจร Lv.${this.thief.tier}!`
+          : `🦹‍♂️ โจร Lv.${this.thief.tier} (${this.thief.hp}/${this.thief.maxHp})`,
         className: 'mission-thief',
       });
     }
     if (this.boss) {
+      const meta = BOSS_TYPE_META[this.boss.bossType];
       labels.push({
         id: 'lbl_boss',
-        position: this.boss.position.clone().add(new THREE.Vector3(0, 4.6, 0)),
+        position: this.boss.position.clone().add(new THREE.Vector3(0, 4.7, 0)),
         text: this.boss.knockedOut
-          ? `💫 กด [E] จับบอส Lv.${this.boss.level}!`
-          : `🎩 BOSS Lv.${this.boss.level} (${this.boss.hp}/${this.boss.maxHp})`,
+          ? `💫 กด [E] จับ ${meta.icon} Lv.${this.boss.level}!`
+          : `${meta.icon} ${meta.name} Lv.${this.boss.level} (${this.boss.hp}/${this.boss.maxHp})`,
         className: 'mission-boss',
       });
     }

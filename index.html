@@ -46,6 +46,10 @@
               <span id="rank-name">พลเมืองฝึกหัด</span>
               <span id="reputation-value" class="rep-pill">ชื่อเสียง 0</span>
             </div>
+            <div class="hearts-row">
+              <div id="hearts-bar" class="hearts-bar" title="พลังชีวิต 5 หัวใจ (หมดแล้วพัก 10 วิ)">❤️❤️❤️❤️❤️</div>
+              <span id="hearts-text" class="hearts-text">5/5</span>
+            </div>
             <div class="stamina-wrap">
               <span class="stamina-label">⚡ พลังวิ่ง</span>
               <div class="stamina-track">
@@ -216,6 +220,17 @@
         </div>
       </div>
 
+      <!-- 10-Second KO Recovery Countdown Overlay -->
+      <div id="ko-overlay" class="ko-overlay hidden">
+        <div class="ko-card">
+          <div class="ko-emoji">💫</div>
+          <h2>หมดแรงชั่วคราว!</h2>
+          <p>หัวใจหมด 5 ดวงแล้ว พักหายใจสักครู่แล้วกลับมาลุยต่อได้เลย</p>
+          <div id="ko-countdown" class="ko-countdown">10</div>
+          <div class="ko-sub">วินาที (ไม่เสียคะแนนหรือไอเทมใดๆ)</div>
+        </div>
+      </div>
+
       <!-- Shop Modal (3 Tabs: Gadgets / Skills / Town Upgrades) -->
       <div id="shop-modal" class="modal-backdrop hidden">
         <div class="modal-card shop-card">
@@ -281,7 +296,7 @@
         <div class="modal-card help-card">
           <div class="modal-header">
             <div>
-              <h2>📖 คู่มือพลเมืองดีจังทาวน์</h2>
+              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.1.0</span></h2>
               <p>สำรวจเมือง 3D Open World ทำความดีเก็บแต้ม หรือจะลองป่วนดูก็ได้!</p>
             </div>
             <button id="btn-close-help" class="close-btn">✕</button>
@@ -321,7 +336,7 @@
       <!-- Title / Start Overlay -->
       <div id="start-screen" class="start-screen">
         <div class="start-card">
-          <div class="start-badge">3D SD OPEN WORLD</div>
+          <div class="start-badge">3D SD OPEN WORLD • v1.1.0</div>
           <h1 class="start-title">ดีจังทาวน์ <span>DeeJang Town</span></h1>
           <p class="start-subtitle">
             ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก!<br />
@@ -347,6 +362,8 @@
           <button id="btn-start-game" class="start-btn">▶ เข้าเมืองดีจังทาวน์!</button>
         </div>
       </div>
+      <!-- Subtle Always-Visible Game Version Tag -->
+      <div class="game-version-tag">v1.1.0</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

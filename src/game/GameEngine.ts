@@ -12,6 +12,7 @@ import { WeatherManager } from './WeatherManager';
 import { RaceManager } from './RaceManager';
 import { AchievementManager } from './AchievementManager';
 import { MultiplayerManager } from './MultiplayerManager';
+import { PowerUpManager } from './PowerUpManager';
 import { ParticleSystem } from './ParticleSystem';
 import {
   getBlackMarketItem,
@@ -26,7 +27,7 @@ import { HudController } from '../ui/HudController';
 import { ShopModal, ShopTab } from '../ui/ShopModal';
 import { GachaModal } from '../ui/GachaModal';
 import { AchievementModal } from '../ui/AchievementModal';
-import { BlackMarketItemId, GachaEntry, HeroFormId, ShopItemId, SkillUpgradeId } from './types';
+import { BlackMarketItemId, GachaEntry, HeroFormId, POWER_UP_DEFS, ShopItemId, SkillUpgradeId } from './types';
 
 export class GameEngine {
   private renderer: THREE.WebGLRenderer;
@@ -50,6 +51,7 @@ export class GameEngine {
   private race: RaceManager;
   private achievements: AchievementManager;
   private mp: MultiplayerManager;
+  private powerUps: PowerUpManager;
   private missions: MissionManager;
   private hud: HudController;
   private shopModal: ShopModal;
@@ -122,46 +124,43 @@ export class GameEngine {
     this.race = new RaceManager(this.scene);
     this.achievements = new AchievementManager(this.save);
     this.achModal = new AchievementModal(this.save);
+    this.powerUps = new PowerUpManager(this.scene, this.world.powerUpSpots);
+
+    this.powerUps.onPickedUp = (type) => {
+      this.player.applyPowerUp(type, this.save, this.audio, this.particles);
+      const def = POWER_UP_DEFS[type];
+      this.hud.showToast(`${def.icon} เก็บไอเทม "${def.name}"! ${def.description}`, 'good');
+    };
+    this.powerUps.onRequestClaim = (id) => this.mp.claimPowerUp(id);
 
     this.mp = new MultiplayerManager(this.scene, this.particles, this.audio, this.npcs, {
-      onGotPunched: (fromName, fromX, fromZ, _power, comboStep, canSnatch) => {
+      onGotPunched: (fromName, fromX, fromZ, _power, comboStep) => {
+        // PvP ONLY reduces Hearts — NO points, reputation, streak, or wallet loss!
         const fromPos = new THREE.Vector3(fromX, 0, fromZ);
-        this.player.applyPvpKnockback(fromPos, comboStep, this.particles, this.audio);
-        this.shakeIntensity = Math.max(this.shakeIntensity, comboStep === 3 ? 0.55 : 0.32);
-
-        // Wallet Snatch if punched with Uppercut / Dash / Mega Smash while carrying a wallet!
-        if (canSnatch && this.missions.carriedWallets > 0 && this.player.activeForm !== 'hulk') {
-          const dropPos = this.missions.dropCarriedWallet(this.player);
-          if (dropPos) {
-            this.mp.broadcastWalletDropped(dropPos);
-            this.particles.spawnFloatingText(this.player.position, `💰 กระเป๋าเงินหลุดมือ!`, 'bad');
-            this.hud.showToast(`🥊 โดน "${fromName}" ซัดจนกระเป๋าเงินหลุดตกพื้น! รีบเก็บคืนเร็ว!`, 'bad');
-            return;
-          }
-        }
-        this.particles.spawnFloatingText(this.player.position, `🥊 โดน ${fromName} ต่อย!`, 'bad');
-        this.hud.showToast(`🥊 โดน "${fromName}" ต่อยกระเด็น!`, 'alert');
+        this.player.applyPvpKnockback(fromPos, comboStep, fromName, this.particles, this.audio);
+        this.shakeIntensity = Math.max(this.shakeIntensity, comboStep === 3 ? 0.5 : 0.28);
+        const dmg = comboStep === 3 ? 2 : 1;
+        this.hud.showToast(`🥊 โดน "${fromName}" ต่อย! (-${dmg} ❤️ เท่านั้น ค่าอื่นไม่ลด)`, 'alert');
       },
       onGotArrested: (byName) => {
         this.npcs.wantedTimer = 0;
+        this.npcs.wantedLevel = 0;
         this.npcs.wantedForTheft = false;
         this.npcs.mischiefCount = 0;
-        const delta = this.save.addBadDeed(60);
         this.audio.playWhistle();
-        this.audio.playBadDeed();
-        this.particles.spawnFloatingText(this.player.position, `👮 โดน ${byName} จับ! ${delta} ⭐`, 'bad');
-        this.hud.showToast(`🚔 โดนเพื่อน "${byName}" จับส่งตำรวจ! เสียค่าปรับ ${delta} ⭐ (ล้างดาวให้แล้ว)`, 'bad');
+        this.player.takeHeartDamage(2, this.particles, this.audio, {
+          ignoreShield: true,
+          label: `👮 โดน ${byName} จับ! -2 ❤️`,
+        });
+        this.hud.showToast(`🚔 โดนเพื่อน "${byName}" จับส่งตำรวจ! หัวใจลด -2 ❤️ (ล้างดาวให้แล้ว)`, 'bad');
         this.onScoreUpdated();
       },
       onSpawnDroppedWallet: (x, z, fromName) => {
         this.missions.spawnDroppedWalletAt(x, z);
-        this.hud.showToast(`💰 กระเป๋าเงินหลุดจากมือ "${fromName}" ตกอยู่ใกล้ๆ! รีบฉกเลย!`, 'alert');
+        this.hud.showToast(`💰 กระเป๋าเงินจาก "${fromName}" ตกอยู่ใกล้ๆ!`, 'alert');
       },
-      onInnocentFriendPunched: (targetPos, targetName) => {
-        this.save.data.reputation -= 25;
-        this.save.save();
-        this.onScoreUpdated();
-        this.particles.spawnFloatingText(targetPos, `-25 ชื่อเสียง แกล้ง ${targetName}!`, 'bad');
+      onInnocentFriendPunched: () => {
+        // Friendly PvP sparring: only costs target's hearts, no karma/reputation penalty!
       },
       onBountyArrested: (targetPos, targetName) => {
         const gained = this.save.addGoodness(120, 1, true);
@@ -172,8 +171,42 @@ export class GameEngine {
         this.hud.showToast(`🎯 จับเพื่อนสายป่วน "${targetName}" ส่งตำรวจสำเร็จ! รับค่าหัว +${gained} ⭐`, 'good');
         this.onScoreUpdated();
       },
-      onCoopBossDamage: (fromName, damage) => {
-        this.missions.applyCoopBossDamage(damage, fromName);
+      onRoomBossSpawned: (boss, playerCount) => {
+        this.missions.spawnSharedBoss(boss, playerCount);
+      },
+      onRoomBossSync: (boss, hazards) => {
+        this.missions.applyRemoteBossSync(boss, hazards);
+      },
+      onRoomBossHp: (hp, maxHp, fromId, fromName, damage) => {
+        this.missions.applyRemoteBossHp(hp, maxHp, fromId, fromName, damage);
+      },
+      onRoomBossKo: (bossId) => {
+        this.missions.applyRemoteBossKo(bossId);
+      },
+      onRoomBossDefeated: (info) => {
+        this.missions.applyRemoteBossDefeated(info, this.player);
+      },
+      onRoomBossDespawned: (bossId) => {
+        this.missions.applyRemoteBossDespawned(bossId);
+      },
+      onRoomBossHostChanged: (hostId) => {
+        this.missions.setBossHost(hostId);
+      },
+      onRoomPowerUpsSnapshot: (list) => {
+        this.powerUps.syncOnlineSnapshot(list);
+      },
+      onRoomPowerUpSpawned: (item) => {
+        this.powerUps.addOnlinePowerUp(item);
+      },
+      onRoomPowerUpClaimed: (id, powerType, byId, byName) => {
+        this.powerUps.removeOnlinePowerUp(id);
+        const def = POWER_UP_DEFS[powerType];
+        if (byId === this.mp.getMyId()) {
+          this.player.applyPowerUp(powerType, this.save, this.audio, this.particles);
+          this.hud.showToast(`${def.icon} แย่งเก็บ "${def.name}" สำเร็จ! ${def.description}`, 'good');
+        } else {
+          this.hud.showToast(`⚡ "${byName}" ชิงเก็บไอเทม ${def.icon} ${def.name} ไปแล้ว!`, 'alert');
+        }
       },
       onToast: (msg, variant) => this.hud.showToast(msg, variant),
     });
@@ -231,9 +264,10 @@ export class GameEngine {
     this.gachaModal = new GachaModal(
       this.save,
       (entry, isNew) => this.handleGachaResult(entry, isNew),
-      () => {
+      (msg) => {
         this.player.syncEquipment(this.save);
         this.audio.playPickup();
+        if (msg) this.hud.showToast(msg, 'alert');
       }
     );
 
@@ -257,9 +291,13 @@ export class GameEngine {
           this.quests.recordEvent(type, amount, abs);
           this.hud.updateQuests(this.quests.quests, this.save.data.questsCompleted);
         },
-        onBossDamaged: (dmg) => {
-          this.mp.broadcastCoopBossDamage(dmg);
-        },
+        requestSpawnRoomBoss: (level) => this.mp.requestSpawnRoomBoss(level),
+        sendBossSync: (payload, hazards) => this.mp.sendBossSync(payload, hazards),
+        sendBossHit: (damage, comboStep) => this.mp.sendBossHit(damage, comboStep),
+        sendBossArrest: () => this.mp.sendBossArrest(),
+        sendBossDespawn: () => this.mp.sendBossDespawn(),
+        getAllPlayerPositions: () => this.mp.getAllPlayerPositions(this.player.position),
+        getMyNetId: () => this.mp.getMyId(),
         isNightTime: () => this.isNight,
       }
     );
@@ -527,6 +565,10 @@ export class GameEngine {
       }
     };
 
+    this.player.onPetAttack = (petId, targetPos, damage) => {
+      this.missions.applyPetAttack(petId, targetPos, damage, this.player);
+    };
+
     this.player.onPunchHitFrame = (payload) => {
       const hitEnemy = this.missions.handlePlayerPunch(payload, this.player);
       const hitPeer = this.mp.handlePlayerPunch(payload);
@@ -544,6 +586,24 @@ export class GameEngine {
         );
         if (hitCiv) {
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
+          return;
+        }
+        // Smash town props (Hydrants, Vending Machines, Trash Bins) for mischief!
+        if (this.missions.handleMischiefPropPunch(payload.hitOrigin, payload.radius, this.player.position)) {
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
+          return;
+        }
+        // Punch passing cars for mischief coins!
+        const carHitPos = this.traffic.checkCarPunched(payload.hitOrigin, payload.radius);
+        if (carHitPos) {
+          this.missions.breakStreak();
+          this.save.addStolenCash(20, 35);
+          this.npcs.addWantedHeat(1, this.player.position, this.audio, false, 'เฮ้ย! ห้ามทุบรถชาวบ้านนะ!');
+          this.audio.playCarHorn();
+          this.particles.spawnHitBurst(carHitPos.clone().add(new THREE.Vector3(0, 1.2, 0)), true);
+          this.particles.spawnFloatingText(carHitPos, '🚗 ทุบรถ! +20 ⭐ (-35 ชื่อเสียง)', 'bad');
+          this.hud.showToast('🚗 คุณต่อยรถชาวบ้าน! ได้เศษเหรียญ +20 ⭐ (-35 ชื่อเสียง & ติดดาวตำรวจ!)', 'bad');
+          this.onScoreUpdated();
         }
       }
     };
@@ -562,21 +622,29 @@ export class GameEngine {
       }
     };
 
+    this.player.onKnockedOut = () => {
+      this.hud.showToast('💫 หัวใจหมดแล้ว! พักฟื้นตัว 10 วินาที แล้วกลับมาลุยต่อได้เลย!', 'bad');
+    };
+
+    this.player.onRevived = () => {
+      this.hud.showToast('💖 ฟื้นพลังเต็ม 5 หัวใจแล้ว! ออกลุยต่อได้เลย!', 'good');
+    };
+
     this.npcs.onPoliceCaughtPlayer = (pos, forTheft) => {
-      const fine = forTheft ? 160 : 35;
-      const delta = this.save.addBadDeed(fine);
-      this.onScoreUpdated();
-      this.particles.spawnFloatingText(
-        pos,
-        forTheft ? `${delta} ⭐ โดนยึดเงินร้อน!` : `${delta} ⭐ โดนตำรวจปรับ!`,
-        'bad'
-      );
-      this.hud.showToast(
-        forTheft
-          ? `🚔 ตำรวจจับได้คาหนังคาเขา! โดนยึดเงินร้อนพร้อมค่าปรับ ${delta} ⭐`
-          : `👮 คุณตำรวจจับตักเตือนได้แล้ว! โดนปรับ ${delta} ⭐`,
-        'bad'
-      );
+      // Police catch ALWAYS reduces -2 Hearts! (Plus light fine only if caught stealing hot cash)
+      this.player.takeHeartDamage(2, this.particles, this.audio, {
+        ignoreShield: true,
+        label: '🚔 ตำรวจจับได้! -2 ❤️',
+      });
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.45);
+      if (forTheft) {
+        const delta = this.save.addBadDeed(80);
+        this.onScoreUpdated();
+        this.particles.spawnFloatingText(pos, `${delta} ⭐ ยึดเงินร้อน!`, 'bad');
+        this.hud.showToast(`🚔 ตำรวจจับได้! หัวใจลด -2 ❤️ และยึดเงินร้อน ${delta} ⭐`, 'bad');
+      } else {
+        this.hud.showToast('👮 คุณตำรวจจับตักเตือนได้แล้ว! หัวใจลด -2 ❤️', 'bad');
+      }
     };
 
     this.npcs.onPoliceEscaped = (wasTheft) => {
@@ -975,6 +1043,7 @@ export class GameEngine {
       this.weather.update(dt, this.player.position);
 
       const escortSpeedCap = this.missions.activeEscort ? 6.6 : undefined;
+      const petTarget = this.missions.getNearestEnemyForPets(this.player.position);
       this.player.update(
         dt,
         this.input,
@@ -984,35 +1053,23 @@ export class GameEngine {
         this.save,
         this.audio,
         this.particles,
-        escortSpeedCap
+        escortSpeedCap,
+        petTarget
       );
 
-      // Quicksilver Bullet-Time slows down traffic! Gravity Star stops nearby traffic cleanly!
-      const trafficTimeScale = this.player.activeForm === 'quicksilver' ? 0.22 : 1.0;
+      // Dynamic traffic speed scales gently with player's Difficulty Tier!
+      const diffTrafficScale = 1 + (this.save.getDifficultyTier() - 1) * 0.06;
+      const trafficTimeScale = this.player.activeForm === 'quicksilver' ? 0.22 : diffTrafficScale;
       const stopTraffic = this.player.stopSignActiveTimer > 0 || this.player.activeForm === 'gravity';
       this.traffic.update(dt, stopTraffic, this.player.position, trafficTimeScale);
 
-      // Check car collision with player (when not escorting crosswalk, which has its own gentle bump)
+      // Check car collision with player (deals -1 Heart + stamina drop, no harsh score drain!)
       if (!stopTraffic && !this.missions.activeEscort && this.player.carHitCooldown <= 0) {
         const carBump = this.traffic.checkCarBump(this.player.position, 1.0);
         if (carBump && this.player.applyCarHit(carBump, this.particles, this.audio)) {
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.5);
           this.hitStopTimer = Math.max(this.hitStopTimer, 0.04);
-          // Penalty: lose 25 points (medical bill) + drop carried wallet if holding one!
-          this.save.data.points -= 25;
-          this.save.save();
-          this.onScoreUpdated();
-
-          let dropNote = '';
-          if (this.missions.carriedWallets > 0) {
-            const dropped = this.missions.dropCarriedWallet(this.player);
-            if (dropped) {
-              this.mp.broadcastWalletDropped(dropped);
-              dropNote = ' และกระเป๋าเงินหลุดตกพื้น!';
-            }
-          }
-          this.particles.spawnFloatingText(this.player.position, '🚗 โครม! -25 ⭐ -35 พลัง', 'bad');
-          this.hud.showToast(`🚗 โดนรถชนกระเด็น! เสียค่ารักษา -25 ⭐ & พลังวิ่งลด${dropNote}`, 'bad');
+          this.hud.showToast('🚗 โดนรถชนกระเด็น! หัวใจลด -1 ❤️ & พลังวิ่งลด', 'bad');
         }
       }
 
@@ -1026,6 +1083,7 @@ export class GameEngine {
         this.particles
       );
       this.missions.update(dt, this.player, this.traffic, this.world.colliders);
+      this.powerUps.update(dt, this.player.position);
       this.race.update(dt, this.player.position, this.save, this.audio, this.particles);
       this.mp.update(
         dt,
@@ -1093,8 +1151,13 @@ export class GameEngine {
           hp: this.missions.boss.hp,
           maxHp: this.missions.boss.maxHp,
           knockedOut: this.missions.boss.knockedOut,
+          bossType: this.missions.boss.bossType,
+          level: this.missions.boss.level,
+          rewardBase: this.missions.boss.rewardBase,
         }
       : null;
+
+    this.hud.updateHearts(this.player.hp, this.player.maxHp, this.player.koTimer);
 
     this.hud.updateStatus(
       this.player.stamina,
@@ -1103,6 +1166,7 @@ export class GameEngine {
       this.missions.carryingKitten,
       this.missions.activeEscort !== null,
       this.npcs.wantedTimer,
+      this.npcs.wantedLevel,
       showThiefBar,
       showBossBar
     );
@@ -1130,7 +1194,13 @@ export class GameEngine {
         this.player.stopSignActiveTimer,
         this.player.stopSignCooldown,
         this.player.onSkateboard,
-        this.player.smokeBombCooldown
+        this.player.smokeBombCooldown,
+        {
+          speed: this.player.speedBuffTimer,
+          thunder: this.player.thunderBuffTimer,
+          shield: this.player.shieldBuffTimer,
+          magnet: this.player.magnetBuffTimer,
+        }
       );
       this.hud.updateMultiplayerBoard(
         this.mp.isOnline(),
@@ -1161,13 +1231,23 @@ export class GameEngine {
     this.hud.updateMinimap(
       this.player.position,
       this.player.facingYaw,
-      [...this.missions.getMinimapBlips(), ...this.race.getMinimapBlips(), ...this.mp.getMinimapBlips()],
+      [
+        ...this.missions.getMinimapBlips(),
+        ...this.powerUps.getMinimapBlips(),
+        ...this.race.getMinimapBlips(),
+        ...this.mp.getMinimapBlips(),
+      ],
       this.save.hasItem('good_radar')
     );
     this.hud.updateWorldOverlays(
       this.camera,
       this.player.position,
-      [...this.missions.getWorldLabels(), ...this.race.getWorldLabels(), ...this.mp.getWorldLabels()],
+      [
+        ...this.missions.getWorldLabels(),
+        ...this.powerUps.getWorldLabels(),
+        ...this.race.getWorldLabels(),
+        ...this.mp.getWorldLabels(),
+      ],
       this.npcs.speeches
     );
 
