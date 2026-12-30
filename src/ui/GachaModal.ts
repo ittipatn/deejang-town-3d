@@ -68,7 +68,7 @@ export class GachaModal {
     }
 
     if (!isNew) {
-      this.save.data.points += 40;
+      this.save.data.points += 35;
       this.save.save();
     }
 
@@ -77,7 +77,7 @@ export class GachaModal {
     this.resultBox.innerHTML = `
       <div class="gacha-res-icon">${entry.icon}</div>
       <div class="gacha-res-info">
-        <div class="gacha-res-badge">${entry.rarity.toUpperCase()} • ${isNew ? '✨ ใหม่! พร้อมลุย!' : 'ซ้ำ! คืน +40 ⭐ & +15% เกจแปลงร่าง'}</div>
+        <div class="gacha-res-badge">${entry.rarity.toUpperCase()} • ${isNew ? '✨ ใหม่! พร้อมลุย!' : 'ซ้ำ! คืน +35 ⭐ & +8% เกจแปลงร่าง'}</div>
         <div class="gacha-res-name">${entry.name}</div>
         <div class="gacha-res-perk">${entry.perkText}</div>
       </div>
@@ -164,7 +164,7 @@ export class GachaModal {
       const equipped = isPet
         ? this.save.hasEquippedPet(item.id as PetId)
         : this.save.data.equippedHat === item.id;
-      const perkLabel = isPet ? `⚔️ ช่วยโจมตีโจร/บอส! • ${item.perkText}` : item.perkText;
+      const perkLabel = isPet ? `⚔️ ช่วยตีมอนสเตอร์ & บอส (เริ่ม 1 DMG) • ${item.perkText}` : item.perkText;
       const btnLabel = isPet
         ? equipped
           ? '✅ ออกรบอยู่ (กดถอด)'

@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT || 3000);
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '1112D';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -43,6 +44,31 @@ const server = http.createServer((req, res) => {
   if (urlPath === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, players: clients.size }));
+    return;
+  }
+
+  if (urlPath === '/api/admin/reset-room' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 8192) req.destroy();
+    });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        if (String(parsed.password ?? '') !== ADMIN_PASSWORD) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'รหัสผ่าน Admin ไม่ถูกต้อง!' }));
+          return;
+        }
+        const result = resetRoomState(String(parsed.room ?? 'TOWN1'), Boolean(parsed.wipePlayers));
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ...result }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'ข้อมูลคำขอไม่ถูกต้อง' }));
+      }
+    });
     return;
   }
 
@@ -87,7 +113,7 @@ function ensureRoomPowerUps(room) {
     list = [];
     roomPowerUps.set(room, list);
   }
-  while (list.length < 5) {
+  while (list.length < 3) {
     const free = POWERUP_SPOTS.filter(([sx, sz]) => !list.some((p) => Math.hypot(p.x - sx, p.z - sz) < 5));
     const pick = (free.length > 0 ? free : POWERUP_SPOTS)[Math.floor(Math.random() * (free.length > 0 ? free.length : POWERUP_SPOTS.length))];
     list.push({
@@ -98,6 +124,30 @@ function ensureRoomPowerUps(room) {
     });
   }
   return list;
+}
+
+function resetRoomState(roomCode, wipePlayers) {
+  const room = roomCode.trim().toUpperCase().slice(0, 12) || 'TOWN1';
+  roomBosses.delete(room);
+  roomNextBossLevel.set(room, 1);
+  roomPowerUps.delete(room);
+  const freshPowerUps = ensureRoomPowerUps(room);
+  const affected = getRoomClients(room);
+  for (const c of affected) {
+    if (wipePlayers) {
+      c.state.points = 50;
+      c.state.reputation = 0;
+      c.state.wanted = false;
+      c.state.hp = 5;
+    }
+  }
+  broadcastToRoom(room, {
+    type: 'room_reset',
+    room,
+    wipePlayers,
+    powerUps: freshPowerUps,
+  });
+  return { room, affectedPlayers: affected.length };
 }
 
 server.on('upgrade', (req, socket, head) => {
@@ -198,6 +248,8 @@ wss.on('connection', (ws) => {
     reputation: 0,
     wanted: false,
     hp: 5,
+    drivingCar: false,
+    carColor: 0x38bdf8,
   };
 
   const conn = { ws, id, room: 'TOWN1', state: defaultState };
@@ -263,6 +315,8 @@ wss.on('connection', (ws) => {
           reputation: Number(s.reputation ?? conn.state.reputation),
           wanted: Boolean(s.wanted),
           hp: Number(s.hp ?? conn.state.hp),
+          drivingCar: Boolean(s.drivingCar),
+          carColor: Number(s.carColor ?? 0x38bdf8),
         };
         broadcastToRoom(conn.room, { type: 'player_state', player: conn.state }, id);
       } else if (type === 'spawn_room_boss') {
@@ -272,8 +326,16 @@ wss.on('connection', (ws) => {
         roomNextBossLevel.set(conn.room, level);
         const roomPlayers = Math.max(1, getRoomClients(conn.room).length);
         const bossType = BOSS_TYPES[(level - 1) % BOSS_TYPES.length];
-        const maxHp = Math.round((14 + level * 7) * (1 + (roomPlayers - 1) * 0.55));
-        const rewardBase = 320 + level * 140;
+        const maxHp = Math.round((22 + level * 11) * (1 + (roomPlayers - 1) * 0.6));
+        const rewardBase = 190 + level * 80;
+        const bossSpawns = [
+          [0, -14],
+          [-12, 84],
+          [86, 0],
+          [0, -84],
+          [-84, 4],
+        ];
+        const [bx, bz] = bossSpawns[Math.floor(Math.random() * bossSpawns.length)];
         const boss = {
           bossId: `boss_${bossSeq++}`,
           bossType,
@@ -283,14 +345,14 @@ wss.on('connection', (ws) => {
           rewardBase,
           knockedOut: false,
           hostId: id,
-          x: 0,
+          x: bx,
           y: 0,
-          z: -14,
+          z: bz,
           yaw: 0,
           lifeTimer: 90,
           attackPhase: 'idle',
-          attackX: 0,
-          attackZ: -14,
+          attackX: bx,
+          attackZ: bz,
           attackAngle: 0,
           attackProgress: 0,
           damageMap: {},
@@ -415,7 +477,7 @@ wss.on('connection', (ws) => {
         sendToClient(targetId, { type: 'got_arrested', byId: id, byName: conn.state.name });
         broadcastToRoom(conn.room, {
           type: 'room_notice',
-          text: `👮 ${conn.state.name} จับกุมเพื่อนสายป่วนสำเร็จ! (+120 ⭐)`,
+          text: `👮 ${conn.state.name} จับกุมเพื่อนสายป่วนสำเร็จ! (+75 ⭐)`,
         });
       } else if (type === 'claim_powerup') {
         const puId = String(msg.id ?? '');
@@ -434,7 +496,7 @@ wss.on('connection', (ws) => {
         setTimeout(() => {
           if (getRoomClients(targetRoom).length === 0) return;
           const cur = roomPowerUps.get(targetRoom);
-          if (!cur || cur.length >= 5) return;
+          if (!cur || cur.length >= 3) return;
           const free = POWERUP_SPOTS.filter(([sx, sz]) => !cur.some((p) => Math.hypot(p.x - sx, p.z - sz) < 5));
           const pick = (free.length > 0 ? free : POWERUP_SPOTS)[Math.floor(Math.random() * (free.length > 0 ? free.length : POWERUP_SPOTS.length))];
           const added = {
@@ -445,7 +507,7 @@ wss.on('connection', (ws) => {
           };
           cur.push(added);
           broadcastToRoom(targetRoom, { type: 'room_powerup_spawned', powerUp: added });
-        }, 9000);
+        }, 18000);
       } else if (type === 'chat') {
         const text = String(msg.text ?? '').trim().slice(0, 60);
         if (!text) return;

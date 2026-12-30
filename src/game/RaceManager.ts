@@ -145,8 +145,8 @@ export class RaceManager {
         this.active = false;
         this.activeRingMesh.visible = false;
         const medal: 'gold' | 'silver' | 'bronze' =
-          this.elapsed < 28 ? 'gold' : this.elapsed < 40 ? 'silver' : 'bronze';
-        const baseReward = medal === 'gold' ? 260 : medal === 'silver' ? 160 : 90;
+          this.elapsed < 26 ? 'gold' : this.elapsed < 38 ? 'silver' : 'bronze';
+        const baseReward = medal === 'gold' ? 150 : medal === 'silver' ? 90 : 45;
         const reward = save.addGoodness(baseReward, 1, true);
         const isNewRecord = save.data.bestRaceTime === null || this.elapsed < save.data.bestRaceTime;
         if (isNewRecord) {

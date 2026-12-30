@@ -7,10 +7,12 @@ export interface WorldData {
   colliders: BoxCollider[];
   worldHalfSize: number;
   policeDropZone: THREE.Vector3;
+  policeDropZones: THREE.Vector3[];
   shopZone: THREE.Vector3;
   gachaZone: THREE.Vector3;
   blackMarketZone: THREE.Vector3;
   payNSprayZone: THREE.Vector3;
+  payNSprayZones: THREE.Vector3[];
   crosswalks: CrosswalkZone[];
   trashBins: TrashBin[];
   mischiefProps: MischiefProp[];
@@ -32,6 +34,8 @@ export interface WorldData {
   alleySpawns: THREE.Vector3[];
   powerUpSpots: THREE.Vector3[];
   kittenSpots: { perch: THREE.Vector3; ownerPos: THREE.Vector3 }[];
+  bossSpawnZones: { name: string; pos: THREE.Vector3 }[];
+  hiddenChestSpots: THREE.Vector3[];
 }
 
 export function buildTownWorld(scene: THREE.Scene): WorldData {
@@ -95,6 +99,32 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
   makeRoadStrip(9, 65, -28, 0); // West
   makeRoadStrip(9, 65, 28, 0); // East
 
+  // --- OUTER RING HIGHWAY (at ±64.5, width 8) + 4 Connector Avenues! ---
+  makeRoadStrip(137, 8, 0, -64.5); // Outer North Highway
+  makeRoadStrip(137, 8, 0, 64.5); // Outer South Highway (Beachside)
+  makeRoadStrip(8, 137, -64.5, 0); // Outer West Highway (Forestside)
+  makeRoadStrip(8, 137, 64.5, 0); // Outer East Highway (Arenaside)
+
+  // 4 Clear Connector Avenues bridging Inner Ring (±28) <-> Outer Highway (±64.5)
+  makeRoadStrip(6.5, 36, 31, -46.5); // NE connector
+  makeRoadStrip(6.5, 36, -31, 46.5); // SW connector
+  makeRoadStrip(36, 6.5, 46.5, 31); // SE connector
+  makeRoadStrip(36, 6.5, -46.5, -33); // NW connector
+
+  // Dashed lane markings along Outer Ring Highway
+  for (let d = -58; d <= 58; d += 6.5) {
+    if (Math.abs(d) < 5) continue;
+    const oh1 = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.02, 0.28), lineMat);
+    oh1.position.set(d, 0.155, -64.5);
+    const oh2 = oh1.clone();
+    oh2.position.set(d, 0.155, 64.5);
+    const ov1 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.02, 2.8), lineMat);
+    ov1.position.set(-64.5, 0.155, d);
+    const ov2 = ov1.clone();
+    ov2.position.set(64.5, 0.155, d);
+    scene.add(oh1, oh2, ov1, ov2);
+  }
+
   // Dashed yellow lane markings
   for (let d = -22; d <= 22; d += 4.5) {
     if (Math.abs(d) < 4) continue; // Leave room for crosswalks
@@ -137,6 +167,35 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
       start: new THREE.Vector3(-22.2, 0, 0),
       end: new THREE.Vector3(-33.8, 0, 0),
       center: new THREE.Vector3(-28, 0, 0),
+      axis: 'x',
+    },
+    // 4 Outer Ring Crosswalks leading into Beach, Shrine, Arena & Pine Forest!
+    {
+      id: 'outer_south',
+      start: new THREE.Vector3(0, 0, 59.0),
+      end: new THREE.Vector3(0, 0, 70.0),
+      center: new THREE.Vector3(0, 0, 64.5),
+      axis: 'z',
+    },
+    {
+      id: 'outer_north',
+      start: new THREE.Vector3(0, 0, -59.0),
+      end: new THREE.Vector3(0, 0, -70.0),
+      center: new THREE.Vector3(0, 0, -64.5),
+      axis: 'z',
+    },
+    {
+      id: 'outer_east',
+      start: new THREE.Vector3(59.0, 0, 0),
+      end: new THREE.Vector3(70.0, 0, 0),
+      center: new THREE.Vector3(64.5, 0, 0),
+      axis: 'x',
+    },
+    {
+      id: 'outer_west',
+      start: new THREE.Vector3(-59.0, 0, 0),
+      end: new THREE.Vector3(-70.0, 0, 0),
+      center: new THREE.Vector3(-64.5, 0, 0),
       axis: 'x',
     },
   ];
@@ -236,6 +295,20 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
   policeRing.position.set(policeDropZone.x, 0.18, policeDropZone.z);
   scene.add(policeRing);
 
+  // --- OUTER SUBSTATION: 👮 ป้อมตำรวจสาขาชายหาด (South Beach Police Box!) ---
+  const beachPolice = createPoliceStation();
+  beachPolice.group.position.set(34, 0, 80);
+  beachPolice.group.rotation.y = Math.PI;
+  beachPolice.group.scale.setScalar(0.82);
+  scene.add(beachPolice.group);
+  colliders.push({ minX: 28.8, maxX: 39.2, minZ: 75.8, maxZ: 84.2, height: 6, label: 'police_south' });
+
+  const beachPoliceDropZone = new THREE.Vector3(34, 0, 72.4);
+  const beachPoliceRing = createZoneRing(0x3b82f6, 2.5);
+  beachPoliceRing.position.set(beachPoliceDropZone.x, 0.18, beachPoliceDropZone.z);
+  scene.add(beachPoliceRing);
+  const policeDropZones = [policeDropZone, beachPoliceDropZone];
+
   // --- LANDMARK 2 (EAST): ร้าน Hero Shop & ถนนร้านค้า ---
   const shopPos = new THREE.Vector3(46, 0, 0);
   const { group: shopGroup, showcase: shopShowcase } = createHeroShop();
@@ -318,7 +391,7 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
   bmRing.position.set(blackMarketZone.x, 0.18, blackMarketZone.z);
   scene.add(bmRing);
 
-  // 🎨 GTA Pay 'n' Spray Paint Garage (Repaint Car & Clear ALL Wanted Stars!)
+  // 🎨 GTA Pay 'n' Spray Paint Garage #1 (West Alley) + #2 (Northeast Highway!)
   const garage = createPayNSprayGarage();
   garage.position.set(-48, 0, 26);
   garage.rotation.y = Math.PI / 2;
@@ -327,6 +400,15 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
   const pnsRing = createZoneRing(0x22c55e, 3.4);
   pnsRing.position.set(payNSprayZone.x, 0.19, payNSprayZone.z);
   scene.add(pnsRing);
+
+  const garage2 = createPayNSprayGarage();
+  garage2.position.set(50, 0, -78);
+  scene.add(garage2);
+  const payNSprayZone2 = new THREE.Vector3(50, 0, -72.2);
+  const pnsRing2 = createZoneRing(0x22c55e, 3.4);
+  pnsRing2.position.set(payNSprayZone2.x, 0.19, payNSprayZone2.z);
+  scene.add(pnsRing2);
+  const payNSprayZones = [payNSprayZone, payNSprayZone2];
 
   // Corner colorful houses in outer quadrants
   const cornerHouses: [number, number, number, number, number][] = [
@@ -343,7 +425,7 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     colliders.push({ minX: cx - 4.6, maxX: cx + 4.6, minZ: cz - 4.6, maxZ: cz + 4.6, height: 7 });
   }
 
-  // --- Trash Bins (for Litter Cleanup Mini-Game) ---
+  // --- Trash Bins (Central Park + All 4 Outer Biomes!) ---
   const binCoords: [number, number][] = [
     [12, 12],
     [-12, 12],
@@ -351,6 +433,13 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     [-12, -12],
     [35, -10],
     [-35, 10],
+    // Outer Biomes!
+    [14, 78],
+    [-14, 78],
+    [74, -20],
+    [-74, 18],
+    [14, -76],
+    [-54, -54],
   ];
   for (const [bx, bz] of binCoords) {
     const bin = createTrashBin();
@@ -602,11 +691,40 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     new THREE.Vector3(0, 0, 82),
     new THREE.Vector3(-24, 0, 84),
     new THREE.Vector3(24, 0, 84),
+    new THREE.Vector3(56, 0, 82),
+    new THREE.Vector3(-56, 0, 82),
     new THREE.Vector3(82, 0, 0),
     new THREE.Vector3(82, 0, 22),
+    new THREE.Vector3(82, 0, -24),
     new THREE.Vector3(-82, 0, 0),
     new THREE.Vector3(-82, 0, -22),
+    new THREE.Vector3(-82, 0, 24),
     new THREE.Vector3(0, 0, -82),
+    new THREE.Vector3(-26, 0, -84),
+    new THREE.Vector3(26, 0, -84),
+    new THREE.Vector3(54, 0, 52),
+    new THREE.Vector3(-54, 0, 52),
+    new THREE.Vector3(54, 0, -52),
+    new THREE.Vector3(-54, 0, -52),
+  ];
+
+  // 5 Dynamic Boss Arenas spread across the whole map!
+  const bossSpawnZones: { name: string; pos: THREE.Vector3 }[] = [
+    { name: '⛲ ลานน้ำพุกลางเมือง', pos: new THREE.Vector3(0, 0, -14) },
+    { name: '🏖️ ชายหาดดีจัง (ทิศใต้)', pos: new THREE.Vector3(-12, 0, 84) },
+    { name: '🏀 สนามกีฬา (ทิศตะวันออก)', pos: new THREE.Vector3(86, 0, 0) },
+    { name: '🏯 ศาลเจ้าซากุระ (ทิศเหนือ)', pos: new THREE.Vector3(0, 0, -84) },
+    { name: '🌲 ป่าสนแคมป์ไฟ (ทิศตะวันตก)', pos: new THREE.Vector3(-84, 0, 4) },
+  ];
+
+  // 6 Scenic Outer Exploration Hidden Treasure Chest spots!
+  const hiddenChestSpots: THREE.Vector3[] = [
+    new THREE.Vector3(-92, 0, 88),
+    new THREE.Vector3(92, 0, 88),
+    new THREE.Vector3(94, 0, -86),
+    new THREE.Vector3(-94, 0, -86),
+    new THREE.Vector3(0, 0, -104),
+    new THREE.Vector3(-98, 0, 18),
   ];
 
   const alleySpawns: THREE.Vector3[] = [
@@ -655,10 +773,12 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     colliders,
     worldHalfSize,
     policeDropZone,
+    policeDropZones,
     shopZone,
     gachaZone,
     blackMarketZone,
     payNSprayZone,
+    payNSprayZones,
     crosswalks,
     trashBins,
     mischiefProps,
@@ -680,6 +800,8 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     alleySpawns,
     powerUpSpots,
     kittenSpots,
+    bossSpawnZones,
+    hiddenChestSpots,
   };
 }
 
@@ -1342,13 +1464,13 @@ function buildExpansionBiomes(scene: THREE.Scene, colliders: BoxCollider[], ramp
   }
 
   // 2. EAST: 🏀 Hero Sports & Skate Park Arena (x = +72..+105)
-  const arenaFloor = new THREE.Mesh(new THREE.BoxGeometry(34, 0.16, 48), toonMat(0x93c5fd));
-  arenaFloor.position.set(86, 0.06, 0);
+  const arenaFloor = new THREE.Mesh(new THREE.BoxGeometry(32, 0.16, 48), toonMat(0x93c5fd));
+  arenaFloor.position.set(88, 0.06, 0);
   arenaFloor.receiveShadow = true;
   scene.add(arenaFloor);
 
-  const arenaInner = new THREE.Mesh(new THREE.BoxGeometry(24, 0.18, 36), toonMat(0xfdba74));
-  arenaInner.position.set(86, 0.07, 0);
+  const arenaInner = new THREE.Mesh(new THREE.BoxGeometry(22, 0.18, 36), toonMat(0xfdba74));
+  arenaInner.position.set(88, 0.07, 0);
   arenaInner.receiveShadow = true;
   scene.add(arenaInner);
 

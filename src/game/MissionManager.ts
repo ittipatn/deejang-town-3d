@@ -223,12 +223,9 @@ export class MissionManager {
     this.npcs = npcs;
     this.cb = cb;
 
-    this.spawnWallet();
-    this.spawnWallet();
-    this.spawnWallet();
-    this.spawnTrash();
-    this.spawnTrash();
-    this.spawnTrash();
+    for (let i = 0; i < 5; i++) this.spawnWallet();
+    for (let i = 0; i < 5; i++) this.spawnTrash();
+    this.spawnCrosswalkQuest();
     this.spawnCrosswalkQuest();
     this.spawnCrosswalkQuest();
     this.spawnKittenQuest();
@@ -240,14 +237,15 @@ export class MissionManager {
   }
 
   getMaxStreakDuration(): number {
-    return this.save.hasEquippedPet('lucky_cat') ? 47 : 35;
+    return this.save.hasEquippedPet('lucky_cat') ? 32 : 22;
   }
 
   getStreakMultiplier(): number {
-    if (this.streakCount >= 5) return 3.0;
-    if (this.streakCount === 4) return 2.5;
-    if (this.streakCount === 3) return 2.0;
-    if (this.streakCount === 2) return 1.5;
+    if (this.streakCount >= 6) return 2.0;
+    if (this.streakCount === 5) return 1.8;
+    if (this.streakCount === 4) return 1.6;
+    if (this.streakCount === 3) return 1.4;
+    if (this.streakCount === 2) return 1.2;
     return 1.0;
   }
 
@@ -259,7 +257,13 @@ export class MissionManager {
     this.streakTimer = 0;
   }
 
-  private rewardGoodDeed(basePoints: number, player: PlayerController, feverGain: number, petExtraMult = 1): number {
+  private rewardGoodDeed(
+    basePoints: number,
+    player: PlayerController,
+    feverGain: number,
+    petExtraMult = 1,
+    healHeart = false
+  ): number {
     this.streakCount += 1;
     this.streakTimer = this.getMaxStreakDuration();
     this.cb.onQuestEvent('reach_streak', 0, this.streakCount);
@@ -267,13 +271,13 @@ export class MissionManager {
     const streakMult = this.getStreakMultiplier();
     const nightBonus = this.cb.isNightTime()
       ? this.save.hasEquippedPet('owl')
-        ? 1.35
-        : 1.2
+        ? 1.25
+        : 1.15
       : 1.0;
-    const gravityMult = player.activeForm === 'gravity' || player.magnetBuffTimer > 0 ? 2.0 : 1.0;
+    const gravityMult = player.activeForm === 'gravity' || player.magnetBuffTimer > 0 ? 1.4 : 1.0;
 
     player.addFever(feverGain, this.save);
-    player.healHearts(1);
+    if (healHeart) player.healHearts(1);
     return this.save.addGoodness(basePoints, streakMult * nightBonus * gravityMult * petExtraMult, true);
   }
 
@@ -408,9 +412,10 @@ export class MissionManager {
   }
 
   private spawnTrash(): void {
-    const ang = Math.random() * Math.PI * 2;
-    const rad = 6 + Math.random() * 13;
-    const spot = new THREE.Vector3(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+    const base = this.world.safeWalkSpots[Math.floor(Math.random() * this.world.safeWalkSpots.length)].clone();
+    base.x += (Math.random() - 0.5) * 10;
+    base.z += (Math.random() - 0.5) * 10;
+    const spot = base;
     if (collidesWithBoxes(spot.x, spot.z, 1.0, this.world.colliders)) return;
 
     const g = new THREE.Group();
@@ -476,8 +481,8 @@ export class MissionManager {
   private spawnThief(): void {
     if (this.thief) return;
     const tier = this.save.getDifficultyTier();
-    const maxHp = 6 + (tier - 1) * 2;
-    const rewardBase = 150 + (tier - 1) * 35;
+    const maxHp = 9 + (tier - 1) * 3;
+    const rewardBase = 85 + (tier - 1) * 20;
     const spawn = this.world.alleySpawns[Math.floor(Math.random() * this.world.alleySpawns.length)].clone();
     const rig = createSDCharacter({ archetype: 'thief', scale: Math.min(1.28, 1 + (tier - 1) * 0.04) });
     rig.root.position.copy(spawn);
@@ -516,6 +521,10 @@ export class MissionManager {
       this.scene.remove(h.mesh);
     }
     this.bossHazards = [];
+  }
+
+  forceClearBoss(): void {
+    this.clearActiveBossMeshes();
   }
 
   private clearActiveBossMeshes(): void {
@@ -670,9 +679,10 @@ export class MissionManager {
     const level = this.save.data.bossLevel;
     const diffTier = this.save.getDifficultyTier();
     const bossType = BOSS_TYPE_ORDER[(level - 1) % BOSS_TYPE_ORDER.length];
-    const maxHp = 14 + level * 7 + (diffTier - 1) * 6;
-    const rewardBase = 320 + level * 140 + (diffTier - 1) * 40;
+    const maxHp = 22 + level * 11 + (diffTier - 1) * 8;
+    const rewardBase = 190 + level * 80 + (diffTier - 1) * 25;
     const meta = BOSS_TYPE_META[bossType];
+    const arena = this.world.bossSpawnZones[Math.floor(Math.random() * this.world.bossSpawnZones.length)];
     this.createBossInstance(
       this.nextId('local_boss'),
       bossType,
@@ -682,11 +692,11 @@ export class MissionManager {
       rewardBase,
       false,
       true,
-      new THREE.Vector3(0, 0, -14),
+      arena.pos.clone(),
       90
     );
     this.cb.onToast(
-      `${meta.icon} BOSS Lv.${level} ${meta.name} บุกเมือง! (${meta.dodgeHint}) รางวัล +${rewardBase} ⭐`,
+      `${meta.icon} BOSS Lv.${level} ${meta.name} บุกที่ ${arena.name}! (${meta.dodgeHint}) รางวัล +${rewardBase} ⭐`,
       'bad'
     );
   }
@@ -778,7 +788,7 @@ export class MissionManager {
   applyRemoteBossDefeated(info: NetBossDefeatInfo, player: PlayerController): void {
     const pos = this.boss ? this.boss.position.clone() : player.position.clone();
     const meta = BOSS_TYPE_META[info.bossType];
-    const gained = this.rewardGoodDeed(info.rewardBase, player, 45);
+    const gained = this.rewardGoodDeed(info.rewardBase, player, 32, 1, true);
     this.save.data.stats.bossesDefeated += 1;
     if (!this.bossHitPlayerThisFight) this.save.data.stats.bossNoHitWins += 1;
     this.save.data.bossLevel = Math.max(this.save.data.bossLevel + 1, info.nextBossLevel);
@@ -1014,10 +1024,10 @@ export class MissionManager {
       return { key: 'E', text: `จับกุม ${meta.icon} ${meta.name} Lv.${this.boss.level}! (+${this.boss.rewardBase} ⭐)` };
     }
     if (this.thief && this.thief.knockedOut && playerPos.distanceTo(this.thief.position) < 3.2) {
-      return { key: 'E', text: 'จับกุมโจร (+150 ⭐)' };
+      return { key: 'E', text: `จับกุมโจร (+${this.thief.rewardBase} ⭐)` };
     }
     if (this.kittenQuest && this.carryingKitten && playerPos.distanceTo(this.kittenQuest.ownerPos) < 3.2) {
-      return { key: 'E', text: 'คืนลูกแมวให้เจ้าของ (+110 ⭐)' };
+      return { key: 'E', text: 'คืนลูกแมวให้เจ้าของ (+65 ⭐)' };
     }
     if (this.kittenQuest && !this.kittenQuest.pickedUp) {
       const horizDist = Math.hypot(
@@ -1028,11 +1038,12 @@ export class MissionManager {
         return { key: 'E', text: 'อุ้มลูกแมวหลงทาง 🐱' };
       }
     }
-    const stealGain = this.save.hasBlackMarketItem('sneaky_boots') ? 150 : 110;
-    if (this.carriedWallets > 0 && playerPos.distanceTo(this.world.policeDropZone) < 3.6) {
+    const stealGain = this.save.hasBlackMarketItem('sneaky_boots') ? 90 : 65;
+    const nearPolice = this.world.policeDropZones.some((z) => playerPos.distanceTo(z) < 3.8);
+    if (this.carriedWallets > 0 && nearPolice) {
       return {
         key: 'E',
-        text: `ส่งเงินคืนตำรวจ (${this.carriedWallets} ใบ) +${this.carriedWallets * 80} ⭐`,
+        text: `ส่งเงินคืนตำรวจ (${this.carriedWallets} ใบ) +${this.carriedWallets * 45} ⭐`,
         secondaryKey: 'Q',
         secondaryText: `แอบฮุบเงิน (+${stealGain} ⭐ ทันที | -100 ชื่อเสียง & ตำรวจไล่!)`,
       };
@@ -1041,7 +1052,7 @@ export class MissionManager {
       return { key: 'E', text: 'เข้าร้านตลาดมืดหลังร้าน 🕶️' };
     }
     if (playerPos.distanceTo(this.world.gachaZone) < 3.2) {
-      return { key: 'E', text: 'หมุนตู้กาชาปอง & ตู้แต่งตัว (100 ⭐)' };
+      return { key: 'E', text: 'หมุนตู้กาชาปอง & ตู้แต่งตัว (150 ⭐)' };
     }
     if (playerPos.distanceTo(this.world.shopZone) < 3.6) {
       return { key: 'E', text: 'เข้าร้าน Hero Shop & พัฒนาเมือง' };
@@ -1051,7 +1062,7 @@ export class MissionManager {
         if (!q.escorting && playerPos.distanceTo(q.position) < 3.0) {
           return {
             key: 'E',
-            text: q.isElder ? 'จูงมือคุณยายข้ามถนน (+100 ⭐)' : 'พาน้องข้ามถนน (+100 ⭐)',
+            text: q.isElder ? 'จูงมือคุณยายข้ามถนน (+60 ⭐)' : 'พาน้องข้ามถนน (+60 ⭐)',
           };
         }
       }
@@ -1064,7 +1075,7 @@ export class MissionManager {
     if (this.carriedTrash > 0) {
       for (const bin of this.world.trashBins) {
         if (playerPos.distanceTo(bin.position) < 3.0) {
-          return { key: 'E', text: `ทิ้งขยะลงถัง (${this.carriedTrash} ชิ้น) +${this.carriedTrash * 30} ⭐` };
+          return { key: 'E', text: `ทิ้งขยะลงถัง (${this.carriedTrash} ชิ้น) +${this.carriedTrash * 18} ⭐` };
         }
       }
     }
@@ -1094,7 +1105,7 @@ export class MissionManager {
         return;
       }
       const meta = BOSS_TYPE_META[this.boss.bossType];
-      const gained = this.rewardGoodDeed(this.boss.rewardBase, player, 45);
+      const gained = this.rewardGoodDeed(this.boss.rewardBase, player, 32, 1, true);
       this.save.data.stats.bossesDefeated += 1;
       if (!this.bossHitPlayerThisFight) this.save.data.stats.bossNoHitWins += 1;
       this.save.data.bossLevel += 1;
@@ -1120,7 +1131,7 @@ export class MissionManager {
 
     // 2. Arrest knocked-out thief
     if (this.thief && this.thief.knockedOut && p.distanceTo(this.thief.position) < 3.4) {
-      const gained = this.rewardGoodDeed(this.thief.rewardBase, player, 28);
+      const gained = this.rewardGoodDeed(this.thief.rewardBase, player, 20);
       this.save.data.stats.thievesCaught += 1;
       this.save.save();
       this.particles.spawnCelebration(this.thief.position);
@@ -1138,7 +1149,7 @@ export class MissionManager {
 
     // 3. Return kitten to owner
     if (this.kittenQuest && this.carryingKitten && p.distanceTo(this.kittenQuest.ownerPos) < 3.5) {
-      const gained = this.rewardGoodDeed(110, player, 24);
+      const gained = this.rewardGoodDeed(65, player, 18, 1, true);
       this.save.data.stats.kittensRescued += 1;
       this.save.save();
       this.carryingKitten = false;
@@ -1185,22 +1196,23 @@ export class MissionManager {
       }
     }
 
-    // 5. Return carried wallets at Police Box
-    if (this.carriedWallets > 0 && p.distanceTo(this.world.policeDropZone) < 3.8) {
+    // 5. Return carried wallets at ANY Police Box (Central North OR Beach Substation!)
+    const hitPoliceZone = this.world.policeDropZones.find((z) => p.distanceTo(z) < 4.0);
+    if (this.carriedWallets > 0 && hitPoliceZone) {
       const count = this.carriedWallets;
-      const shibaBonus = this.save.hasEquippedPet('shiba') ? 1.25 : 1.0;
-      const gained = this.rewardGoodDeed(count * 80, player, count * 18, shibaBonus);
+      const shibaBonus = this.save.hasEquippedPet('shiba') ? 1.2 : 1.0;
+      const gained = this.rewardGoodDeed(count * 45, player, count * 12, shibaBonus);
       this.save.data.stats.moneyReturned += count;
       this.save.save();
       this.carriedWallets = 0;
       player.setCarryingWallet(false);
-      this.particles.spawnCelebration(this.world.policeDropZone);
+      this.particles.spawnCelebration(hitPoliceZone);
       this.particles.spawnFloatingText(p, `+${gained} ⭐ พลเมืองดี!`, 'good');
       this.audio.playGoodDeed(this.streakCount);
       player.triggerCheer();
       this.npcs.addSpeech(
         'chief_police',
-        this.world.policeDropZone.clone().add(new THREE.Vector3(2.4, 0, -1)),
+        hitPoliceZone.clone().add(new THREE.Vector3(2.4, 0, -1)),
         'ยอดเยี่ยมมาก! ขอบใจนะพลเมืองดี!',
         'good',
         3.5
@@ -1265,7 +1277,7 @@ export class MissionManager {
       for (const bin of this.world.trashBins) {
         if (p.distanceTo(bin.position) < 3.2) {
           const count = this.carriedTrash;
-          const gained = this.rewardGoodDeed(count * 30, player, count * 12);
+          const gained = this.rewardGoodDeed(count * 18, player, count * 8);
           this.save.data.stats.trashCleaned += count;
           this.save.save();
           this.carriedTrash = 0;
@@ -1298,12 +1310,12 @@ export class MissionManager {
     this.breakStreak();
 
     const hasSneaky = this.save.hasBlackMarketItem('sneaky_boots');
-    const cashGain = hasSneaky ? 150 : 110;
+    const cashGain = hasSneaky ? 90 : 65;
     const { cash, repLoss } = this.save.addStolenCash(cashGain, 100);
     this.save.data.stats.moneyStolen += 1;
     this.save.save();
 
-    player.triggerAdrenaline(hasSneaky ? 9.0 : 6.0);
+    player.triggerAdrenaline(hasSneaky ? 7.0 : 4.5);
     this.npcs.triggerTheftWanted(player.position, this.audio);
 
     this.audio.playPickup();
@@ -1368,16 +1380,14 @@ export class MissionManager {
   }
 
   getNearestEnemyForPets(playerPos: THREE.Vector3): THREE.Vector3 | null {
+    // Pets ONLY attack Boss (and Wild Monsters via MonsterManager) — NEVER Thieves, Civilians, or Players!
     if (this.boss && !this.boss.knockedOut && playerPos.distanceTo(this.boss.position) < 16) {
       return this.boss.position;
-    }
-    if (this.thief && !this.thief.knockedOut && playerPos.distanceTo(this.thief.position) < 15.5) {
-      return this.thief.position;
     }
     return null;
   }
 
-  applyPetAttack(petId: PetId, _targetPos: THREE.Vector3, damage: number, player: PlayerController): void {
+  applyPetAttack(petId: PetId, _targetPos: THREE.Vector3, damage: number, player: PlayerController): boolean {
     const petNames: Record<PetId, string> = {
       none: '',
       shiba: '🐕 โฮ่งกัด!',
@@ -1404,23 +1414,9 @@ export class MissionManager {
       }
       this.particles.spawnFloatingText(this.boss.position, tag, 'pow');
       this.audio.playPunchHit(petId === 'mini_dragon', 1);
-      return;
+      return true;
     }
-
-    if (this.thief && !this.thief.knockedOut && player.position.distanceTo(this.thief.position) < 16.5) {
-      this.thief.hp = Math.max(0, this.thief.hp - damage);
-      this.thief.stunTimer = Math.max(this.thief.stunTimer, 0.25);
-      this.particles.spawnFloatingText(this.thief.position, tag, 'pow');
-      this.audio.playPunchHit(petId === 'mini_dragon', 1);
-      if (this.thief.hp <= 0) {
-        this.thief.knockedOut = true;
-        this.thief.koTimer = 14;
-        this.thief.rig.setMood('dizzy');
-        this.thief.rig.setDizzy(true);
-        this.audio.playWhistle();
-        this.cb.onToast('💥 สัตว์เลี้ยงช่วยซัดโจรสลบแล้ว! กด [E] จับกุมเลย!', 'good');
-      }
-    }
+    return false;
   }
 
   handleMischiefPropPunch(hitOrigin: THREE.Vector3, radius: number, playerPos: THREE.Vector3): boolean {
@@ -1464,7 +1460,18 @@ export class MissionManager {
     if (this.boss) return this.boss.position;
     if (this.activeEscort) return this.activeEscort.goalPos;
     if (this.carryingKitten && this.kittenQuest) return this.kittenQuest.ownerPos;
-    if (this.carriedWallets > 0) return this.world.policeDropZone;
+    if (this.carriedWallets > 0) {
+      let bestP = this.world.policeDropZones[0];
+      let bestD = Infinity;
+      for (const pz of this.world.policeDropZones) {
+        const d = playerPos.distanceTo(pz);
+        if (d < bestD) {
+          bestD = d;
+          bestP = pz;
+        }
+      }
+      return bestP;
+    }
 
     const candidates: THREE.Vector3[] = [];
     if (this.thief) candidates.push(this.thief.position);
@@ -1580,21 +1587,21 @@ export class MissionManager {
       if (this.kittenRespawnTimer <= 0) this.spawnKittenQuest();
     }
 
-    if (this.wallets.length < 3) {
+    if (this.wallets.length < 5) {
       this.walletRespawnTimer -= dt;
       if (this.walletRespawnTimer <= 0) {
         this.walletRespawnTimer = 6.5;
         this.spawnWallet();
       }
     }
-    if (this.trashItems.length < 3) {
+    if (this.trashItems.length < 5) {
       this.trashRespawnTimer -= dt;
       if (this.trashRespawnTimer <= 0) {
         this.trashRespawnTimer = 8.0;
         this.spawnTrash();
       }
     }
-    if (this.crosswalkQuests.length < 2) {
+    if (this.crosswalkQuests.length < 3) {
       this.crosswalkRespawnTimer -= dt;
       if (this.crosswalkRespawnTimer <= 0) {
         this.crosswalkRespawnTimer = 7.0;
@@ -2197,7 +2204,7 @@ export class MissionManager {
       }
 
       if (q.position.distanceTo(q.goalPos) < 2.6 || player.position.distanceTo(q.goalPos) < 2.4) {
-        const gained = this.rewardGoodDeed(100, player, 24);
+        const gained = this.rewardGoodDeed(60, player, 18, 1, true);
         this.save.data.stats.crosswalksHelped += 1;
         this.save.save();
         this.particles.spawnCelebration(q.goalPos);
@@ -2225,11 +2232,11 @@ export class MissionManager {
 
   getMinimapBlips(): MinimapBlip[] {
     const blips: MinimapBlip[] = [
-      { x: this.world.policeDropZone.x, z: this.world.policeDropZone.z, color: '#2563eb', radius: 5.5 },
+      ...this.world.policeDropZones.map((z) => ({ x: z.x, z: z.z, color: '#2563eb', radius: 5.5 })),
       { x: this.world.shopZone.x, z: this.world.shopZone.z, color: '#ec4899', radius: 5.5 },
       { x: this.world.gachaZone.x, z: this.world.gachaZone.z, color: '#facc15', radius: 4.5 },
       { x: this.world.blackMarketZone.x, z: this.world.blackMarketZone.z, color: '#9333ea', radius: 5.0 },
-      { x: this.world.payNSprayZone.x, z: this.world.payNSprayZone.z, color: '#22c55e', radius: 5.0 },
+      ...this.world.payNSprayZones.map((z) => ({ x: z.x, z: z.z, color: '#22c55e', radius: 5.0 })),
     ];
     for (const w of this.wallets) {
       blips.push({ x: w.position.x, z: w.position.z, color: '#eab308', radius: 4, pulse: true });
@@ -2253,12 +2260,12 @@ export class MissionManager {
 
   getWorldLabels(): WorldLabel[] {
     const labels: WorldLabel[] = [
-      {
-        id: 'lbl_police',
-        position: this.world.policeDropZone.clone().add(new THREE.Vector3(0, 3.4, -3)),
-        text: '👮 ป้อมตำรวจ',
+      ...this.world.policeDropZones.map((z, i) => ({
+        id: `lbl_police_${i}`,
+        position: z.clone().add(new THREE.Vector3(0, 3.4, i === 0 ? -3 : 3)),
+        text: i === 0 ? '👮 ป้อมตำรวจกลางเมือง' : '👮 ป้อมตำรวจชายหาด',
         className: 'mission-police',
-      },
+      })),
       {
         id: 'lbl_shop',
         position: this.world.shopZone.clone().add(new THREE.Vector3(3, 3.4, 0)),
@@ -2277,12 +2284,12 @@ export class MissionManager {
         text: '🕶️ ตลาดมืดหลังร้าน',
         className: 'mission-boss',
       },
-      {
-        id: 'lbl_paynspray',
-        position: this.world.payNSprayZone.clone().add(new THREE.Vector3(0, 3.8, 0)),
-        text: "🎨 อู่ Pay 'n' Spray (ล้างดาว)",
+      ...this.world.payNSprayZones.map((z, i) => ({
+        id: `lbl_paynspray_${i}`,
+        position: z.clone().add(new THREE.Vector3(0, 3.8, 0)),
+        text: i === 0 ? "🎨 อู่ Pay 'n' Spray (ซอยตะวันตก)" : "🎨 อู่ Pay 'n' Spray (ไฮเวย์เหนือ)",
         className: 'mission-trash',
-      },
+      })),
     ];
     for (const w of this.wallets) {
       labels.push({

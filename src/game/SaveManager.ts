@@ -14,7 +14,7 @@ const LEGACY_SAVE_KEY = 'deejang_town_save_v1';
 
 export function createDefaultSave(): SaveData {
   return {
-    points: 100,
+    points: 50,
     reputation: 0,
     ownedItems: [],
     ownedBlackMarketItems: [],
@@ -23,6 +23,7 @@ export function createDefaultSave(): SaveData {
       speed: 0,
       fever: 0,
       fortune: 0,
+      pet_attack: 0,
     },
     townLevel: 1,
     bossLevel: 1,
@@ -174,16 +175,24 @@ export class SaveManager {
   addGoodness(basePoints: number, extraMultiplier = 1, applyPassiveBonuses = true): number {
     let mult = extraMultiplier;
     if (applyPassiveBonuses) {
-      if (this.hasItem('hero_cape')) mult *= 1.25;
+      if (this.hasItem('hero_cape')) mult *= 1.15;
       const fortuneLv = this.getSkillLevel('fortune');
-      if (fortuneLv > 0) mult *= 1 + fortuneLv * 0.1;
-      if (this.data.townLevel >= 2) mult *= 1.1;
+      if (fortuneLv > 0) mult *= 1 + fortuneLv * 0.06;
+      if (this.data.townLevel >= 2) mult *= 1.08;
     }
     const total = Math.round(basePoints * mult);
     this.data.points += total;
     this.data.reputation += total;
     this.save();
     return total;
+  }
+
+  halvePointsOnDeath(): number {
+    if (this.data.points <= 0) return 0;
+    const lost = Math.floor(this.data.points / 2);
+    this.data.points -= lost;
+    this.save();
+    return lost;
   }
 
   addBadDeed(penalty: number): number {

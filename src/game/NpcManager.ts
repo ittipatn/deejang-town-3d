@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createSDCharacter, SDCharacterRig } from './CharacterFactory';
-import { BoxCollider } from './types';
+import { BoxCollider, MinimapBlip } from './types';
 import { collidesWithBoxes, lerpAngle } from './PlayerController';
 import { ParticleSystem } from './ParticleSystem';
 import { AudioManager } from './AudioManager';
@@ -43,6 +43,15 @@ export class NpcManager {
   patrolPoliceRig: SDCharacterRig;
   patrolPos = new THREE.Vector3(-8, 0, -37);
   patrolYaw = 0;
+  private patrolTackleTimer = 0;
+  private patrolTackleCd = 0;
+
+  // 2nd Smart Backup Officer (joins at ★2+ from flanking angle, guards South Beach Substation when calm!)
+  patrolPoliceRig2: SDCharacterRig;
+  patrolPos2 = new THREE.Vector3(31, 0, 72);
+  patrolYaw2 = Math.PI;
+  private patrol2TackleTimer = 0;
+  private patrol2TackleCd = 0;
 
   wantedTimer = 0;
   wantedLevel = 0; // 0..5 GTA stars!
@@ -64,16 +73,20 @@ export class NpcManager {
     this.chiefPoliceRig.root.rotation.y = -0.35;
     scene.add(this.chiefPoliceRig.root);
 
-    // 2. Patrolling Police Officer (who chases player if player keeps punching civilians!)
+    // 2. Patrolling Police Officer #1 (Central) & #2 (Backup / Beach Substation)
     this.patrolPoliceRig = createSDCharacter({ archetype: 'police' });
     this.patrolPoliceRig.root.position.copy(this.patrolPos);
     scene.add(this.patrolPoliceRig.root);
 
-    // 3. Spawn 12 lively SD Civilians strolling around the park & town
-    for (let i = 0; i < 12; i++) {
+    this.patrolPoliceRig2 = createSDCharacter({ archetype: 'police' });
+    this.patrolPoliceRig2.root.position.copy(this.patrolPos2);
+    scene.add(this.patrolPoliceRig2.root);
+
+    // 3. Spawn 22 lively SD Civilians spread across Central Town AND all 4 Outer Biomes!
+    for (let i = 0; i < 22; i++) {
       const start = safeSpots[i % safeSpots.length].clone();
-      start.x += (Math.random() - 0.5) * 4;
-      start.z += (Math.random() - 0.5) * 4;
+      start.x += (Math.random() - 0.5) * 6;
+      start.z += (Math.random() - 0.5) * 6;
       const rig = createSDCharacter({ archetype: i % 5 === 0 ? 'kid' : 'civilian' });
       rig.root.position.copy(start);
       scene.add(rig.root);
@@ -85,7 +98,7 @@ export class NpcManager {
         velocity: new THREE.Vector3(),
         velY: 0,
         yaw: Math.random() * Math.PI * 2,
-        target: safeSpots[(i + 3) % safeSpots.length].clone(),
+        target: safeSpots[(i + 5) % safeSpots.length].clone(),
         waitTimer: Math.random() * 2,
         dizzyTimer: 0,
         fleeTimer: 0,
@@ -110,11 +123,15 @@ export class NpcManager {
     this.wantedTimer = Math.max(this.wantedTimer, 14 + this.wantedLevel * 4);
     if (forTheft) this.wantedForTheft = true;
 
-    if (this.patrolPos.distanceTo(playerPos) > 28) {
+    if (this.patrolPos.distanceTo(playerPos) > 26) {
       const dir = this.patrolPos.clone().sub(playerPos).setY(0);
       if (dir.lengthSq() < 0.01) dir.set(0, 0, -1);
       dir.normalize();
-      this.patrolPos.copy(playerPos).addScaledVector(dir, 20);
+      this.patrolPos.copy(playerPos).addScaledVector(dir, 18);
+    }
+    if (this.wantedLevel >= 2 && this.patrolPos2.distanceTo(playerPos) > 30) {
+      const ang = Math.random() * Math.PI * 2;
+      this.patrolPos2.set(playerPos.x + Math.cos(ang) * 20, 0, playerPos.z + Math.sin(ang) * 20);
     }
     audio.playWhistle();
     this.addSpeech('patrol_police', this.patrolPos, shout, 'danger', 3.4);
@@ -128,8 +145,20 @@ export class NpcManager {
     this.wantedForTheft = false;
     this.mischiefCount = 0;
     this.patrolPoliceRig.setMood('police');
+    this.patrolPoliceRig2.setMood('police');
     this.onPoliceEscaped?.(wasTheft);
     return true;
+  }
+
+  getPoliceBlips(): MinimapBlip[] {
+    if (this.wantedTimer <= 0) return [];
+    const blips: MinimapBlip[] = [
+      { x: this.patrolPos.x, z: this.patrolPos.z, color: '#3b82f6', radius: 4.8, pulse: true },
+    ];
+    if (this.wantedLevel >= 2) {
+      blips.push({ x: this.patrolPos2.x, z: this.patrolPos2.z, color: '#3b82f6', radius: 4.8, pulse: true });
+    }
+    return blips;
   }
 
   setRainUmbrellas(raining: boolean): void {
@@ -209,11 +238,10 @@ export class NpcManager {
         this.mischiefCount += 1;
         this.mischiefDecay = 18;
         let wantedTriggered = false;
-        if (this.mischiefCount >= 2 && this.wantedTimer <= 0) {
-          this.wantedTimer = 14;
-          wantedTriggered = true;
-          audio.playWhistle();
-          this.addSpeech('patrol_police', this.patrolPos, 'หยุดนะ! ห้ามแกล้งชาวบ้าน!', 'danger', 3.2);
+        if (this.mischiefCount >= 2) {
+          const wasWanted = this.wantedTimer > 0;
+          this.addWantedHeat(1, playerPos, audio, false, 'หยุดนะ! ห้ามแกล้งชาวบ้าน!');
+          wantedTriggered = !wasWanted;
         }
         this.onCivilianPunched?.(civ.position.clone(), wantedTriggered);
       }
@@ -228,7 +256,10 @@ export class NpcManager {
     worldHalfSize: number,
     audio: AudioManager,
     traffic?: TrafficManager,
-    particles?: ParticleSystem
+    particles?: ParticleSystem,
+    playerVel?: THREE.Vector3,
+    nearestPoliceCarDist = Infinity,
+    hasChopper = false
   ): void {
     // Decay speech bubbles
     for (let i = this.speeches.length - 1; i >= 0; i--) {
@@ -248,8 +279,17 @@ export class NpcManager {
     }
     if (this.fineCooldown > 0) this.fineCooldown -= dt;
 
-    // Update patrolling police officer
-    this.updatePatrolPolice(dt, playerPos, colliders, worldHalfSize, audio);
+    // Update smart patrolling police squad (#1 + #2 backup!)
+    this.updatePatrolPolice(
+      dt,
+      playerPos,
+      playerVel ?? new THREE.Vector3(),
+      colliders,
+      worldHalfSize,
+      audio,
+      nearestPoliceCarDist,
+      hasChopper
+    );
 
     // Update civilians
     const limit = worldHalfSize - 2.5;
@@ -360,25 +400,63 @@ export class NpcManager {
     }
   }
 
+  private stepOfficerSmart(
+    pos: THREE.Vector3,
+    target: THREE.Vector3,
+    speed: number,
+    dt: number,
+    colliders: BoxCollider[],
+    limit: number
+  ): number {
+    const dir = target.clone().sub(pos).setY(0);
+    if (dir.lengthSq() < 0.04) return Math.atan2(0, 1);
+    dir.normalize();
+    const baseAng = Math.atan2(dir.x, dir.z);
+
+    // Try straight, then ±50°, ±100° detours around buildings so police never get stuck!
+    const offsets = [0, 0.85, -0.85, 1.65, -1.65];
+    for (const off of offsets) {
+      const ang = baseAng + off;
+      const nx = pos.x + Math.sin(ang) * speed * dt;
+      const nz = pos.z + Math.cos(ang) * speed * dt;
+      if (!collidesWithBoxes(nx, nz, 0.55, colliders)) {
+        pos.x = Math.max(-limit, Math.min(limit, nx));
+        pos.z = Math.max(-limit, Math.min(limit, nz));
+        return ang;
+      }
+    }
+    return baseAng;
+  }
+
   private updatePatrolPolice(
     dt: number,
     playerPos: THREE.Vector3,
+    playerVel: THREE.Vector3,
     colliders: BoxCollider[],
     worldHalfSize: number,
-    audio: AudioManager
+    audio: AudioManager,
+    nearestPoliceCarDist: number,
+    hasChopper: boolean
   ): void {
     const limit = worldHalfSize - 2.5;
+    if (this.patrolTackleTimer > 0) this.patrolTackleTimer = Math.max(0, this.patrolTackleTimer - dt);
+    if (this.patrolTackleCd > 0) this.patrolTackleCd = Math.max(0, this.patrolTackleCd - dt);
+    if (this.patrol2TackleTimer > 0) this.patrol2TackleTimer = Math.max(0, this.patrol2TackleTimer - dt);
+    if (this.patrol2TackleCd > 0) this.patrol2TackleCd = Math.max(0, this.patrol2TackleCd - dt);
+
     if (this.wantedTimer > 0) {
       const prevWanted = this.wantedTimer;
-      this.wantedTimer = Math.max(0, this.wantedTimer - dt);
-      this.patrolPoliceRig.setMood('angry');
+      const dist1 = Math.hypot(playerPos.x - this.patrolPos.x, playerPos.z - this.patrolPos.z);
+      const dist2 =
+        this.wantedLevel >= 2
+          ? Math.hypot(playerPos.x - this.patrolPos2.x, playerPos.z - this.patrolPos2.z)
+          : Infinity;
+      const nearestLawDist = Math.min(dist1, dist2, nearestPoliceCarDist);
 
-      const toPlayer = playerPos.clone().sub(this.patrolPos);
-      toPlayer.y = 0;
-      const dist = toPlayer.length();
-
-      if (dist > 34) {
-        this.wantedTimer = Math.max(0, this.wantedTimer - dt * 2.5);
+      // Smart GTA Wanted Cooldown: timer PAUSES while police are close (<22m) and slows under ★5 Helicopter!
+      if (nearestLawDist > 22) {
+        const escapeMult = hasChopper ? 0.38 : nearestLawDist > 42 ? 1.85 : 1.0;
+        this.wantedTimer = Math.max(0, this.wantedTimer - dt * escapeMult);
       }
 
       if (prevWanted > 0 && this.wantedTimer === 0) {
@@ -387,11 +465,12 @@ export class NpcManager {
         this.wantedForTheft = false;
         this.mischiefCount = 0;
         this.patrolPoliceRig.setMood('police');
+        this.patrolPoliceRig2.setMood('police');
         this.onPoliceEscaped?.(wasTheft);
         return;
       }
 
-      if (dist < 1.9 && this.fineCooldown <= 0) {
+      const catchTrigger = (caughtPos: THREE.Vector3) => {
         const wasTheft = this.wantedForTheft;
         this.fineCooldown = 4.0;
         this.wantedTimer = 0;
@@ -399,58 +478,121 @@ export class NpcManager {
         this.wantedForTheft = false;
         this.mischiefCount = 0;
         this.patrolPoliceRig.setMood('police');
+        this.patrolPoliceRig2.setMood('police');
         audio.playWhistle();
         audio.playBadDeed();
         this.addSpeech(
           'patrol_police',
-          this.patrolPos,
-          wasTheft ? 'จับได้แล้ว! ยึดเงินร้อนคืนพร้อมค่าปรับ!' : 'ปรับแต้มนะ! ทีหลังอย่าก่อกวนเมือง!',
+          caughtPos,
+          wasTheft ? 'จับได้แล้ว! ยึดเงินร้อนคืนพร้อมค่าปรับ!' : 'จับได้แล้ว! ทีหลังอย่าก่อกวนเมือง!',
           'danger',
           3.5
         );
         this.onPoliceCaughtPlayer?.(playerPos.clone(), wasTheft);
-      } else if (dist > 0.2) {
-        toPlayer.normalize();
-        const chaseSpeed =
-          this.wantedLevel >= 5
-            ? 14.2
-            : this.wantedLevel === 4
-              ? 13.4
-              : this.wantedLevel === 3
-                ? 12.4
-                : this.wantedLevel === 2
-                  ? 11.0
-                  : 9.4;
-        const nx = this.patrolPos.x + toPlayer.x * chaseSpeed * dt;
-        const nz = this.patrolPos.z + toPlayer.z * chaseSpeed * dt;
-        if (!collidesWithBoxes(nx, this.patrolPos.z, 0.55, colliders)) this.patrolPos.x = nx;
-        if (!collidesWithBoxes(this.patrolPos.x, nz, 0.55, colliders)) this.patrolPos.z = nz;
-        this.patrolPos.x = Math.max(-limit, Math.min(limit, this.patrolPos.x));
-        this.patrolPos.z = Math.max(-limit, Math.min(limit, this.patrolPos.z));
-        this.patrolYaw = lerpAngle(this.patrolYaw, Math.atan2(toPlayer.x, toPlayer.z), Math.min(1, dt * 10));
-        this.patrolPoliceRig.root.position.copy(this.patrolPos);
-        this.patrolPoliceRig.root.rotation.y = this.patrolYaw;
-        this.patrolPoliceRig.animate(dt, 1.05, false, 0, false);
+      };
+
+      const baseChase =
+        this.wantedLevel >= 5
+          ? 14.4
+          : this.wantedLevel === 4
+            ? 13.6
+            : this.wantedLevel === 3
+              ? 12.6
+              : this.wantedLevel === 2
+                ? 11.4
+                : 9.8;
+
+      // --- Officer #1: Direct Intercept + Tackle Lunge ---
+      this.patrolPoliceRig.setMood('angry');
+      if (dist1 < 2.0 && this.fineCooldown <= 0) {
+        catchTrigger(this.patrolPos);
+        return;
+      }
+      if (this.wantedLevel >= 2 && dist1 < 8.5 && dist1 > 2.6 && this.patrolTackleCd <= 0) {
+        this.patrolTackleTimer = 0.6;
+        this.patrolTackleCd = 4.4;
+        audio.playDash();
+        this.addSpeech('patrol_police', this.patrolPos, 'พุ่งรวบ!! หยุดเดี๋ยวนี้!', 'danger', 1.6);
+      }
+      // Reposition far-behind officer ahead along escape route if > 56m away
+      if (dist1 > 56) {
+        const fwd = playerVel.clone().setY(0);
+        if (fwd.lengthSq() > 1) fwd.normalize();
+        else fwd.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+        this.patrolPos.set(
+          Math.max(-limit, Math.min(limit, playerPos.x + fwd.x * 26)),
+          0,
+          Math.max(-limit, Math.min(limit, playerPos.z + fwd.z * 26))
+        );
+      }
+      const lead1 = playerPos.clone().addScaledVector(playerVel, dist1 < 8 ? 0.15 : 0.42);
+      const spd1 = baseChase * (this.patrolTackleTimer > 0 ? 1.45 : 1.0);
+      const moveAng1 = this.stepOfficerSmart(this.patrolPos, lead1, spd1, dt, colliders, limit);
+      this.patrolYaw = lerpAngle(this.patrolYaw, moveAng1, Math.min(1, dt * 11));
+      this.patrolPoliceRig.root.position.copy(this.patrolPos);
+      this.patrolPoliceRig.root.rotation.y = this.patrolYaw;
+      this.patrolPoliceRig.animate(dt, 1.15, false, 0, false);
+
+      // --- Officer #2: Flanking Intercept Squad (Active at ★2–★5!) ---
+      if (this.wantedLevel >= 2) {
+        this.patrolPoliceRig2.setMood('angry');
+        if (dist2 < 2.0 && this.fineCooldown <= 0) {
+          catchTrigger(this.patrolPos2);
+          return;
+        }
+        if (dist2 < 8.5 && dist2 > 2.6 && this.patrol2TackleCd <= 0) {
+          this.patrol2TackleTimer = 0.6;
+          this.patrol2TackleCd = 4.8;
+        }
+        if (dist2 > 58) {
+          const ang = Math.atan2(playerVel.x, playerVel.z) + 0.9;
+          this.patrolPos2.set(
+            Math.max(-limit, Math.min(limit, playerPos.x + Math.sin(ang) * 28)),
+            0,
+            Math.max(-limit, Math.min(limit, playerPos.z + Math.cos(ang) * 28))
+          );
+        }
+        // Flank to cut off the player's side!
+        const flank = new THREE.Vector3(-playerVel.z, 0, playerVel.x);
+        if (flank.lengthSq() > 0.2) flank.normalize().multiplyScalar(dist2 < 7 ? 0 : 4.5);
+        const lead2 = playerPos.clone().addScaledVector(playerVel, 0.55).add(flank);
+        const spd2 = baseChase * 1.03 * (this.patrol2TackleTimer > 0 ? 1.45 : 1.0);
+        const moveAng2 = this.stepOfficerSmart(this.patrolPos2, lead2, spd2, dt, colliders, limit);
+        this.patrolYaw2 = lerpAngle(this.patrolYaw2, moveAng2, Math.min(1, dt * 11));
+        this.patrolPoliceRig2.root.position.copy(this.patrolPos2);
+        this.patrolPoliceRig2.root.rotation.y = this.patrolYaw2;
+        this.patrolPoliceRig2.animate(dt, 1.15, false, 0, false);
+      } else {
+        this.patrolPoliceRig2.setMood('police');
+        this.patrolPoliceRig2.animate(dt, 0, false, 0, false);
       }
     } else {
-      // Friendly patrol around the north plaza / police box
+      // Friendly patrol around Central North Police Box & South Beach Police Substation!
       this.patrolPoliceRig.setMood('police');
+      this.patrolPoliceRig2.setMood('police');
       const t = performance.now() * 0.00028;
-      const target = new THREE.Vector3(Math.cos(t) * 14, 0, -37 + Math.sin(t * 2) * 1.6);
-      const dir = target.sub(this.patrolPos);
-      dir.y = 0;
-      const d = dir.length();
-      if (d > 0.4) {
-        dir.normalize();
-        const spd = Math.min(3.5, d * 2);
-        this.patrolPos.x += dir.x * spd * dt;
-        this.patrolPos.z += dir.z * spd * dt;
-        this.patrolYaw = lerpAngle(this.patrolYaw, Math.atan2(dir.x, dir.z), Math.min(1, dt * 6));
+      const target1 = new THREE.Vector3(Math.cos(t) * 14, 0, -37 + Math.sin(t * 2) * 1.6);
+      const d1 = target1.distanceTo(this.patrolPos);
+      if (d1 > 0.5) {
+        const ang = this.stepOfficerSmart(this.patrolPos, target1, Math.min(3.6, d1 * 2), dt, colliders, limit);
+        this.patrolYaw = lerpAngle(this.patrolYaw, ang, Math.min(1, dt * 6));
         this.patrolPoliceRig.root.position.copy(this.patrolPos);
         this.patrolPoliceRig.root.rotation.y = this.patrolYaw;
-        this.patrolPoliceRig.animate(dt, spd / 7, false, 0, false);
+        this.patrolPoliceRig.animate(dt, 0.5, false, 0, false);
       } else {
         this.patrolPoliceRig.animate(dt, 0, false, 0, false);
+      }
+
+      const target2 = new THREE.Vector3(31 + Math.cos(t * 1.1) * 8, 0, 72 + Math.sin(t * 1.7) * 1.5);
+      const d2 = target2.distanceTo(this.patrolPos2);
+      if (d2 > 0.5) {
+        const ang2 = this.stepOfficerSmart(this.patrolPos2, target2, Math.min(3.5, d2 * 2), dt, colliders, limit);
+        this.patrolYaw2 = lerpAngle(this.patrolYaw2, ang2, Math.min(1, dt * 6));
+        this.patrolPoliceRig2.root.position.copy(this.patrolPos2);
+        this.patrolPoliceRig2.root.rotation.y = this.patrolYaw2;
+        this.patrolPoliceRig2.animate(dt, 0.5, false, 0, false);
+      } else {
+        this.patrolPoliceRig2.animate(dt, 0, false, 0, false);
       }
     }
   }

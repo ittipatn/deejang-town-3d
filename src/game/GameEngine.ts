@@ -72,6 +72,7 @@ export class GameEngine {
 
   private shakeIntensity = 0;
   private hitStopTimer = 0;
+  private waveCooldown = 0;
   private dayCycleSec = 15;
   private isNight = false;
 
@@ -151,10 +152,14 @@ export class GameEngine {
         this.shakeIntensity = Math.max(this.shakeIntensity, shake);
         this.hitStopTimer = Math.max(this.hitStopTimer, hitStop);
       },
+      onMonsterRammedByCar: () => {
+        this.vehicles.damageCar(18, this.player, this.particles, this.audio);
+      },
     });
+    this.monsters.initHiddenChests(this.world.hiddenChestSpots);
 
     this.vehicles.onTaxiCompleted = (destName) => {
-      const gained = this.missions.rewardExternalGoodDeed(130, this.player, 24);
+      const gained = this.missions.rewardExternalGoodDeed(70, this.player, 16);
       this.particles.spawnCelebration(this.player.position);
       this.particles.spawnFloatingText(this.player.position, `🚕 +${gained} ⭐ แท็กซี่พลเมืองดี!`, 'good');
       this.audio.playGoodDeed(this.missions.streakCount);
@@ -163,11 +168,21 @@ export class GameEngine {
     };
 
     this.vehicles.onVehicleRampStunt = (pos) => {
-      const gained = this.save.addGoodness(30, 1, false);
-      this.player.addFever(10, this.save);
+      const gained = this.save.addGoodness(15, 1, false);
+      this.player.addFever(6, this.save);
       this.particles.spawnFloatingText(pos, `🚗💨 INSANE CAR STUNT! +${gained} ⭐`, 'good');
       this.hud.showToast(`🚗💨 เหินเนินรถสุดมันส์! รับโบนัส +${gained} ⭐`, 'good');
       this.onScoreUpdated();
+    };
+
+    this.vehicles.onCarBroken = (wasHeroCar) => {
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.5);
+      this.hud.showToast(
+        wasHeroCar
+          ? '💥 รถฮีโร่พังแล้ว! รอซ่อม 35 วินาที (คราวหน้าแวะอู่ Pay \'n\' Spray ซ่อมก่อนพังนะ!)'
+          : '💥 รถพังควันโขมงแล้ว! ต้องเดินต่อหรือหาชิงรถคันใหม่ [E]',
+        'bad'
+      );
     };
 
     this.vehicles.onPoliceCarCaughtPlayer = (_pos) => {
@@ -175,6 +190,7 @@ export class GameEngine {
       this.npcs.wantedLevel = 0;
       this.npcs.wantedForTheft = false;
       this.npcs.mischiefCount = 0;
+      this.vehicles.damageCar(25, this.player, this.particles, this.audio);
       this.vehicles.exitCar(this.player, true);
       this.player.takeHeartDamage(2, this.particles, this.audio, {
         ignoreShield: true,
@@ -223,8 +239,8 @@ export class GameEngine {
         // Friendly PvP sparring: only costs target's hearts, no karma/reputation penalty!
       },
       onBountyArrested: (targetPos, targetName) => {
-        const gained = this.save.addGoodness(120, 1, true);
-        this.player.addFever(25, this.save);
+        const gained = this.save.addGoodness(75, 1, true);
+        this.player.addFever(16, this.save);
         this.audio.playGoodDeed(4);
         this.particles.spawnCelebration(targetPos);
         this.particles.spawnFloatingText(targetPos, `+${gained} ⭐ จับเพื่อนสายป่วน!`, 'good');
@@ -267,6 +283,27 @@ export class GameEngine {
         } else {
           this.hud.showToast(`⚡ "${byName}" ชิงเก็บไอเทม ${def.icon} ${def.name} ไปแล้ว!`, 'alert');
         }
+      },
+      onRoomReset: (room, wipePlayers, freshPowerUps) => {
+        this.missions.forceClearBoss();
+        this.vehicles.exitCar(this.player, true);
+        this.npcs.clearWanted();
+        this.powerUps.syncOnlineSnapshot(freshPowerUps);
+        if (wipePlayers) {
+          this.save.reset();
+          this.player.syncEquipment(this.save);
+          this.syncTownProgression(true);
+        } else {
+          this.save.data.bossLevel = 1;
+          this.save.save();
+        }
+        this.onScoreUpdated();
+        this.hud.showToast(
+          wipePlayers
+            ? `🔑 Admin รีเซ็ทห้อง "${room}" ใหม่ทั้งหมดแล้ว (เริ่มเกมใหม่ตั้งแต่ต้น!)`
+            : `🔑 Admin รีเซ็ทห้อง "${room}" ใหม่แล้ว! (รีเซ็ทบอส Lv.1 และไอเทมในแมพ)`,
+          'alert'
+        );
       },
       onToast: (msg, variant) => this.hud.showToast(msg, variant),
     });
@@ -352,12 +389,12 @@ export class GameEngine {
           this.hud.updateQuests(this.quests.quests, this.save.data.questsCompleted);
         },
         onBossDefeatedDrop: (pos, level) => {
-          // Boss has high rare loot drop chance (75% on Lv.1, 100% on Lv.2+, plus bonus 2nd chest on Lv.3+)
-          if (level >= 2 || Math.random() < 0.75) {
+          // Boss rare loot drop chance (60% on Lv.1, 85% on Lv.2+, plus 45% bonus 2nd chest on Lv.3+)
+          if (Math.random() < (level >= 2 ? 0.85 : 0.6)) {
             this.monsters.spawnRareLootDrop(pos.clone().add(new THREE.Vector3(1.4, 0, 0)), true);
             this.hud.showToast('🎁 บอสดรอปกล่องสมบัติแรร์สีม่วง! รีบวิ่งไปเก็บเลย!', 'good');
           }
-          if (level >= 3 && Math.random() < 0.55) {
+          if (level >= 3 && Math.random() < 0.45) {
             this.monsters.spawnRareLootDrop(pos.clone().add(new THREE.Vector3(-1.4, 0, 0.8)), true);
           }
         },
@@ -376,6 +413,16 @@ export class GameEngine {
       (formId) => this.selectOrTransformForm(formId),
       () => this.activateSelectedForm()
     );
+
+    this.hud.onGadgetClick = (action) => {
+      if (!this.started || this.input.isModalOpen()) return;
+      if (action === 'stop_sign') this.input.onUseStopSign?.();
+      else if (action === 'skateboard') this.input.onToggleSkateboard?.();
+      else if (action === 'hero_car') this.input.onSummonCar?.();
+      else if (action === 'water_blaster') this.input.onFireWaterBlaster?.();
+      else if (action === 'smoke_bomb') this.input.onUseSmokeBomb?.();
+      else if (action === 'banana_trap') this.input.onDropBanana?.();
+    };
 
     this.bindGameplayCallbacks();
     this.bindUiButtons();
@@ -512,16 +559,17 @@ export class GameEngine {
 
     this.input.onInteract = () => {
       this.audio.unlock();
-      // 0. GTA Vehicle Mode: Pay 'n' Spray repaint OR Exit Car!
+      // 0. GTA Vehicle Mode: Pay 'n' Spray repaint (ANY garage!) OR Exit Car!
       if (this.vehicles.isDriving) {
-        if (this.player.position.distanceTo(this.world.payNSprayZone) < 6.4) {
+        const nearGarage = this.world.payNSprayZones.some((z) => this.player.position.distanceTo(z) < 6.6);
+        if (nearGarage) {
           if (!this.save.spendPoints(50)) {
-            this.hud.showToast("🎨 ต้องใช้ 50 ⭐ ในการพ่นสีล้างดาวที่อู่ Pay 'n' Spray!", 'alert');
+            this.hud.showToast("🎨 ต้องใช้ 50 ⭐ ในการพ่นสีซ่อมรถ+ล้างดาวที่อู่ Pay 'n' Spray!", 'alert');
             return;
           }
           this.vehicles.repaintCar(this.particles, this.audio);
           this.npcs.clearWanted();
-          this.hud.showToast("🎨 พ่นสีรถใหม่เอี่ยม! ล้างดาวตำรวจเกลี้ยง (50 ⭐)", 'good');
+          this.hud.showToast("🎨 ซ่อมรถเต็ม 100% + พ่นสีใหม่ + ล้างดาวตำรวจเกลี้ยง (50 ⭐)", 'good');
           this.onScoreUpdated();
           return;
         }
@@ -540,10 +588,14 @@ export class GameEngine {
         this.hud.showToast('🏁 เริ่มแข่งลอดห่วง 12 จุด! ขี่สเก็ต [T] หรือแปลงร่างแฟลชแดช [2] ซิ่งเลย!', 'good');
         return;
       }
-      // 3. GTA Carjack passing Traffic Car (when no mission prompt has priority)!
-      if (!this.missions.getPromptForPlayer(this.player.position)) {
+      // 3. GTA Carjack passing Traffic Car (when no mission prompt & not escorting)!
+      if (!this.missions.activeEscort && !this.missions.getPromptForPlayer(this.player.position)) {
         const targetCar = this.traffic.findCarjackTarget(this.player.position, 4.5);
         if (targetCar) {
+          if (this.race.active) {
+            this.race.cancelRace();
+            this.hud.showToast('🏁 ยกเลิกการแข่งลอดห่วง (ห้ามใช้รถยนต์ในการแข่งวิ่ง/สเก็ต!)', 'alert');
+          }
           const stolen = this.traffic.hijackCar(targetCar);
           this.vehicles.enterCar(stolen.pos, stolen.yaw, stolen.color, true, this.player, this.audio);
           this.missions.breakStreak();
@@ -562,7 +614,7 @@ export class GameEngine {
     this.input.onSummonCar = () => {
       this.audio.unlock();
       if (!this.save.hasItem('hero_car')) {
-        this.hud.showToast('🚙 ยังไม่มีรถสปอร์ตฮีโร่! ซื้อได้ที่ร้าน Hero Shop [B] (380 ⭐)', 'alert');
+        this.hud.showToast('🚙 ยังไม่มีรถสปอร์ตฮีโร่! ซื้อได้ที่ร้าน Hero Shop [B] (850 ⭐)', 'alert');
         return;
       }
       if (this.vehicles.isDriving) {
@@ -570,9 +622,21 @@ export class GameEngine {
         this.hud.showToast('🚙 เก็บรถสปอร์ตฮีโร่เข้าโรงรถแล้ว', 'normal');
         return;
       }
+      if (this.missions.activeEscort) {
+        this.hud.showToast('🚦 กำลังจูงมือพาข้ามถนนอยู่ ห้ามเรียกรถนะ!', 'alert');
+        return;
+      }
+      if (this.vehicles.heroCarRepairCooldown > 0) {
+        this.hud.showToast(`🔧 รถฮีโร่พังกำลังซ่อมอยู่! รออีก ${Math.ceil(this.vehicles.heroCarRepairCooldown)} วินาที`, 'alert');
+        return;
+      }
+      if (this.race.active) {
+        this.race.cancelRace();
+        this.hud.showToast('🏁 ยกเลิกการแข่งลอดห่วง (ห้ามใช้รถยนต์ในการแข่งวิ่ง/สเก็ต!)', 'alert');
+      }
       this.vehicles.enterCar(this.player.position, this.player.facingYaw, 0x38bdf8, false, this.player, this.audio);
       this.particles.spawnCelebration(this.player.position);
-      this.hud.showToast('🚙 เรียกรถสปอร์ตฮีโร่! (WASD ขับ • Shift ไนโตร • Y แท็กซี่ • E ลงรถ)', 'good');
+      this.hud.showToast('🚙 เรียกรถสปอร์ตฮีโร่! (WASD ขับ • Shift ไนโตร • Y แท็กซี่ • ระวังรถพัง!)', 'good');
     };
 
     this.input.onStartTaxi = () => {
@@ -583,7 +647,7 @@ export class GameEngine {
       }
       const dest = this.vehicles.startTaxiJob(this.audio);
       if (dest) {
-        this.hud.showToast(`🚕 รับผู้โดยสารแล้ว! ซิ่งไปส่งที่ ${dest} ภายใน 45 วิ (+130 ⭐)`, 'good');
+        this.hud.showToast(`🚕 รับผู้โดยสารแล้ว! ซิ่งไปส่งที่ ${dest} ภายใน 45 วิ (+70 ⭐)`, 'good');
       } else {
         this.hud.showToast('🚕 กำลังส่งผู้โดยสารอยู่แล้ว! ดูจุดสีเหลืองบนแผนที่เลย', 'normal');
       }
@@ -592,7 +656,7 @@ export class GameEngine {
     this.input.onFireWaterBlaster = () => {
       this.audio.unlock();
       if (!this.save.hasItem('water_blaster')) {
-        this.hud.showToast('🔫 ยังไม่มีปืนฉีดน้ำแรงดันสูง! ซื้อได้ที่ร้าน Hero Shop [B] (240 ⭐)', 'alert');
+        this.hud.showToast('🔫 ยังไม่มีปืนฉีดน้ำแรงดันสูง! ซื้อได้ที่ร้าน Hero Shop [B] (480 ⭐)', 'alert');
         return;
       }
       const dmg = 2 + Math.floor(this.save.getSkillLevel('power') / 2);
@@ -602,7 +666,7 @@ export class GameEngine {
     this.input.onDropBanana = () => {
       this.audio.unlock();
       if (!this.save.hasBlackMarketItem('banana_trap')) {
-        this.hud.showToast('🍌 ยังไม่มีกับดักเปลือกกล้วย! ซื้อได้ที่แท็บ "🕶️ ตลาดมืด" ในร้าน [B] (160 ⭐)', 'alert');
+        this.hud.showToast('🍌 ยังไม่มีกับดักเปลือกกล้วย! ซื้อได้ที่แท็บ "🕶️ ตลาดมืด" ในร้าน [B] (300 ⭐)', 'alert');
         return;
       }
       this.gadgets.dropBananaPeel(this.player.position, this.audio, this.particles);
@@ -612,9 +676,10 @@ export class GameEngine {
       this.audio.unlock();
       this.player.triggerCheer();
       const greeted = this.npcs.greetNearbyCivilians(this.player.position);
-      if (greeted > 0) {
-        const bonus = this.save.addGoodness(5 * greeted, 1, false);
-        this.player.addFever(4 * greeted, this.save);
+      if (greeted > 0 && this.waveCooldown <= 0) {
+        this.waveCooldown = 12.0;
+        const bonus = this.save.addGoodness(Math.min(15, 5 * greeted), 1, false);
+        this.player.addFever(Math.min(10, 4 * greeted), this.save);
         this.audio.playPickup();
         this.particles.spawnFloatingText(this.player.position, `👋 ทักทายชาวบ้าน +${bonus} ⭐`, 'good');
         this.onScoreUpdated();
@@ -643,7 +708,7 @@ export class GameEngine {
       }
       if (this.player.triggerStopSign(this.save, this.audio)) {
         this.particles.spawnFloatingText(this.player.position, '🛑 หยุดรถทั้งเมือง!', 'good');
-        this.hud.showToast('🛑 ชูป้ายหยุดรถวิเศษ! รถทุกคันหยุดรอ 7 วินาที', 'good');
+        this.hud.showToast('🛑 ชูป้ายหยุดรถวิเศษ! รถทุกคันหยุดรอ 6 วินาที', 'good');
       }
     };
 
@@ -665,7 +730,7 @@ export class GameEngine {
     this.input.onToggleSkateboard = () => {
       this.audio.unlock();
       if (!this.save.hasItem('skateboard')) {
-        this.hud.showToast('🛹 ยังไม่มีสเก็ตบอร์ด! ซื้อได้ที่ร้าน Hero Shop [B] (180 ⭐)', 'alert');
+        this.hud.showToast('🛹 ยังไม่มีสเก็ตบอร์ด! ซื้อได้ที่ร้าน Hero Shop [B] (260 ⭐)', 'alert');
         return;
       }
       if (this.player.toggleSkateboard(this.save, this.audio)) {
@@ -714,9 +779,9 @@ export class GameEngine {
     };
 
     this.player.onRampStunt = (pos) => {
-      const base = this.save.data.townLevel >= 3 ? 25 : 10;
+      const base = this.save.data.townLevel >= 3 ? 15 : 8;
       const bonus = this.save.addGoodness(base, 1, false);
-      this.player.addFever(8, this.save);
+      this.player.addFever(5, this.save);
       this.quests.recordEvent('ramp_stunt', 1);
       this.onScoreUpdated();
       this.particles.spawnFloatingText(
@@ -733,8 +798,11 @@ export class GameEngine {
     };
 
     this.player.onPetAttack = (petId, targetPos, damage) => {
-      this.missions.applyPetAttack(petId, targetPos, damage, this.player);
-      this.monsters.damageMonsterAt(targetPos, 2.2, damage, this.player.position, 1, '🐾 สัตว์ช่วยสู้!');
+      // Pets ONLY attack Bosses & Wild Monsters — NEVER Thieves, Civilians, or Players!
+      const hitBoss = this.missions.applyPetAttack(petId, targetPos, damage, this.player);
+      if (!hitBoss) {
+        this.monsters.damageMonsterAt(targetPos, 2.2, damage, this.player.position, 1, '🐾 สัตว์ช่วยสู้!');
+      }
     };
 
     this.player.onPunchHitFrame = (payload) => {
@@ -792,7 +860,15 @@ export class GameEngine {
     };
 
     this.player.onKnockedOut = () => {
-      this.hud.showToast('💫 หัวใจหมดแล้ว! พักฟื้นตัว 10 วินาที แล้วกลับมาลุยต่อได้เลย!', 'bad');
+      const lost = this.save.halvePointsOnDeath();
+      this.hud.setKoPenaltyText(lost);
+      this.onScoreUpdated();
+      this.hud.showToast(
+        lost > 0
+          ? `💫 หัวใจหมด! ถูกหักแต้มความดีครึ่งหนึ่ง (-${lost.toLocaleString()} ⭐) พักฟื้น 10 วินาที`
+          : '💫 หัวใจหมดแล้ว! พักฟื้นตัว 10 วินาที แล้วกลับมาลุยต่อได้เลย!',
+        'bad'
+      );
     };
 
     this.player.onRevived = () => {
@@ -849,7 +925,70 @@ export class GameEngine {
     const eventBanner = document.getElementById('event-banner')!;
     const nameInput = document.getElementById('input-player-name') as HTMLInputElement;
     const roomInput = document.getElementById('input-room-code') as HTMLInputElement;
+    const openAdminBtn = document.getElementById('btn-open-admin')!;
+    const adminModal = document.getElementById('admin-modal')!;
+    const closeAdminBtn = document.getElementById('btn-close-admin')!;
+    const adminRoomInput = document.getElementById('admin-room-input') as HTMLInputElement;
+    const adminPassInput = document.getElementById('admin-pass-input') as HTMLInputElement;
+    const adminWipeCheck = document.getElementById('admin-wipe-check') as HTMLInputElement;
+    const adminResetBtn = document.getElementById('btn-admin-reset') as HTMLButtonElement;
+    const adminStatusEl = document.getElementById('admin-status')!;
     const chatInput = document.getElementById('chat-input') as HTMLInputElement;
+
+    openAdminBtn.addEventListener('click', () => {
+      adminRoomInput.value = (roomInput.value.trim() || 'TOWN1').toUpperCase();
+      adminPassInput.value = '';
+      adminStatusEl.textContent = '';
+      adminStatusEl.className = 'admin-status';
+      adminModal.classList.remove('hidden');
+      setTimeout(() => adminPassInput.focus(), 40);
+    });
+
+    closeAdminBtn.addEventListener('click', () => adminModal.classList.add('hidden'));
+    adminModal.addEventListener('click', (e) => {
+      if (e.target === adminModal) adminModal.classList.add('hidden');
+    });
+
+    adminResetBtn.addEventListener('click', async () => {
+      const targetRoom = (adminRoomInput.value.trim() || 'TOWN1').toUpperCase();
+      const password = adminPassInput.value;
+      const wipePlayers = adminWipeCheck.checked;
+      if (!password) {
+        adminStatusEl.textContent = '⚠️ กรุณากรอกรหัสผ่าน Admin';
+        adminStatusEl.className = 'admin-status err';
+        return;
+      }
+      adminResetBtn.disabled = true;
+      adminStatusEl.textContent = '⏳ กำลังส่งคำสั่งรีเซ็ทห้อง...';
+      adminStatusEl.className = 'admin-status';
+      try {
+        const res = await fetch('/api/admin/reset-room', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ room: targetRoom, password, wipePlayers }),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string; room?: string; affectedPlayers?: number };
+        if (!res.ok || !data.ok) {
+          adminStatusEl.textContent = `❌ ${data.error || 'รีเซ็ทห้องไม่สำเร็จ'}`;
+          adminStatusEl.className = 'admin-status err';
+        } else {
+          if (wipePlayers) {
+            this.save.reset();
+            this.player.syncEquipment(this.save);
+            this.syncTownProgression(true);
+            this.onScoreUpdated();
+          }
+          adminStatusEl.textContent = `✅ รีเซ็ทห้อง "${data.room}" สำเร็จ! (แจ้งผู้เล่นออนไลน์ ${data.affectedPlayers ?? 0} คนแล้ว)`;
+          adminStatusEl.className = 'admin-status ok';
+          adminPassInput.value = '';
+        }
+      } catch {
+        adminStatusEl.textContent = '❌ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (ต้องรันผ่าน npm run dev หรือ npm start)';
+        adminStatusEl.className = 'admin-status err';
+      } finally {
+        adminResetBtn.disabled = false;
+      }
+    });
     const chatSendBtn = document.getElementById('btn-chat-send')!;
     const quickChatBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.chat-chip'));
 
@@ -1008,8 +1147,8 @@ export class GameEngine {
       this.hud.showToast(`🎰 ได้รับของใหม่! ${entry.icon} ${entry.name} (${entry.rarity.toUpperCase()})`, 'good');
     } else {
       this.audio.playPickup();
-      this.player.addFever(15, this.save);
-      this.hud.showToast(`🎰 ได้ซ้ำ ${entry.name}! คืน +40 ⭐ และ +15% เกจแปลงร่าง`, 'normal');
+      this.player.addFever(8, this.save);
+      this.hud.showToast(`🎰 ได้ซ้ำ ${entry.name}! คืน +35 ⭐ และ +8% เกจแปลงร่าง`, 'normal');
     }
     this.player.syncEquipment(this.save);
     this.onScoreUpdated();
@@ -1212,6 +1351,7 @@ export class GameEngine {
 
     const paused = this.shopModal.isOpen || this.gachaModal.isOpen || this.achModal.isOpen || this.helpOpen;
     if (!paused) {
+      if (this.waveCooldown > 0) this.waveCooldown = Math.max(0, this.waveCooldown - dt);
       this.input.pollGamepad(dt);
       this.updateDayNightCycle(dt);
       this.weather.update(dt, this.player.position);
@@ -1271,7 +1411,10 @@ export class GameEngine {
         this.world.worldHalfSize,
         this.audio,
         this.traffic,
-        this.particles
+        this.particles,
+        this.player.velocity,
+        this.vehicles.getNearestPoliceCarDist(this.player.position),
+        this.vehicles.hasChopperActive()
       );
       this.missions.update(dt, this.player, this.traffic, this.world.colliders);
       this.monsters.update(
@@ -1313,7 +1456,9 @@ export class GameEngine {
         this.save,
         this.missions.carriedWallets > 0,
         this.missions.carryingKitten,
-        this.npcs.wantedTimer > 0
+        this.npcs.wantedTimer > 0,
+        this.vehicles.isDriving,
+        this.vehicles.carColor
       );
 
       if (this.missions.boss && !this.missions.boss.knockedOut) {
@@ -1392,7 +1537,8 @@ export class GameEngine {
       showThiefBar,
       showBossBar,
       this.vehicles.taxiMission?.destName ?? null,
-      this.vehicles.isDriving
+      this.vehicles.isDriving,
+      this.vehicles.getDurabilityPct()
     );
 
     this.hud.updateStreak(
@@ -1424,7 +1570,8 @@ export class GameEngine {
           thunder: this.player.thunderBuffTimer,
           shield: this.player.shieldBuffTimer,
           magnet: this.player.magnetBuffTimer,
-        }
+        },
+        this.vehicles.heroCarRepairCooldown
       );
       this.hud.updateMultiplayerBoard(
         this.mp.isOnline(),
@@ -1443,28 +1590,32 @@ export class GameEngine {
 
     let drivingPrompt = null;
     if (this.vehicles.isDriving) {
-      if (this.player.position.distanceTo(this.world.payNSprayZone) < 6.4) {
-        drivingPrompt = { key: 'E', text: "🎨 พ่นสีรถล้างดาวตำรวจที่อู่ Pay 'n' Spray (50 ⭐)" };
+      const nearGarage = this.world.payNSprayZones.some((z) => this.player.position.distanceTo(z) < 6.6);
+      if (nearGarage) {
+        drivingPrompt = { key: 'E', text: "🎨 พ่นสี+ซ่อมรถเต็ม 100% & ล้างดาว Pay 'n' Spray (50 ⭐)" };
       } else {
         drivingPrompt = {
           key: 'E',
           text: 'ลงจากรถ',
           secondaryKey: this.vehicles.taxiMission ? undefined : 'Y',
-          secondaryText: this.vehicles.taxiMission ? undefined : 'รับจ๊อบแท็กซี่ (+130 ⭐)',
+          secondaryText: this.vehicles.taxiMission ? undefined : 'รับจ๊อบแท็กซี่ (+70 ⭐)',
         };
       }
     }
     const arrestPeer = this.mp.getArrestableWantedPeer(this.player.position);
     const bountyPrompt = arrestPeer
-      ? { key: 'E', text: `🎯 จับเพื่อนสายป่วน "${arrestPeer.state.name}" ส่งตำรวจ! (+120 ⭐)` }
+      ? { key: 'E', text: `🎯 จับเพื่อนสายป่วน "${arrestPeer.state.name}" ส่งตำรวจ! (+75 ⭐)` }
       : null;
     const racePrompt =
-      !this.race.active && this.player.position.distanceTo(this.race.startPos) < 3.5
-        ? { key: 'E', text: 'เริ่มแข่งลอดห่วง 12 จุด! (🥇 < 28 วิ รับ +260 ⭐)' }
+      !this.race.active && !this.vehicles.isDriving && this.player.position.distanceTo(this.race.startPos) < 3.5
+        ? { key: 'E', text: 'เริ่มแข่งลอดห่วง 12 จุด! (🥇 < 26 วิ รับ +150 ⭐)' }
         : null;
     const missionPrompt = this.missions.getPromptForPlayer(this.player.position);
     const carjackPrompt =
-      !this.vehicles.isDriving && !missionPrompt && this.traffic.findCarjackTarget(this.player.position, 4.5)
+      !this.vehicles.isDriving &&
+      !this.missions.activeEscort &&
+      !missionPrompt &&
+      this.traffic.findCarjackTarget(this.player.position, 4.5)
         ? { key: 'E', text: '🚗 ชิงรถซิ่งสไตล์ GTA! (-45 ชื่อเสียง & +2★ ดาวตำรวจ)' }
         : null;
     this.hud.updatePrompt(
@@ -1475,6 +1626,7 @@ export class GameEngine {
       this.player.facingYaw,
       [
         ...this.missions.getMinimapBlips(),
+        ...this.npcs.getPoliceBlips(),
         ...this.vehicles.getMinimapBlips(),
         ...this.monsters.getMinimapBlips(),
         ...this.powerUps.getMinimapBlips(),

@@ -40,22 +40,35 @@ export interface MonsterCallbacks {
   onMonsterDefeated: (reward: number, name: string, pos: THREE.Vector3) => void;
   onLootClaimed: (msg: string, powerUp?: PowerUpType, unlockedGacha?: boolean) => void;
   onCombatJuice: (shake: number, hitStop: number) => void;
+  onMonsterRammedByCar?: () => void;
 }
 
 const MONSTER_META: Record<MonsterType, { icon: string; name: string; baseHp: number; reward: number; speed: number }> = {
-  slime: { icon: '🟢', name: 'สไลม์ยักษ์', baseHp: 7, reward: 95, speed: 3.6 },
-  goblin: { icon: '👺', name: 'ก็อบลินป่า', baseHp: 9, reward: 125, speed: 5.2 },
-  golem: { icon: '🗿', name: 'โกเล็มหินคลั่ง', baseHp: 14, reward: 165, speed: 3.4 },
+  slime: { icon: '🟢', name: 'สไลม์ยักษ์', baseHp: 11, reward: 50, speed: 4.1 },
+  goblin: { icon: '👺', name: 'ก็อบลินป่า', baseHp: 15, reward: 70, speed: 5.8 },
+  golem: { icon: '🗿', name: 'โกเล็มหินคลั่ง', baseHp: 23, reward: 95, speed: 3.9 },
 };
 
 const MONSTER_SPAWN_ZONES: { pos: THREE.Vector3; type: MonsterType }[] = [
-  { pos: new THREE.Vector3(-24, 0, 82), type: 'slime' },
-  { pos: new THREE.Vector3(24, 0, 84), type: 'slime' },
-  { pos: new THREE.Vector3(-82, 0, -16), type: 'goblin' },
+  { pos: new THREE.Vector3(-24, 0, 84), type: 'slime' },
+  { pos: new THREE.Vector3(18, 0, 86), type: 'slime' },
+  { pos: new THREE.Vector3(-82, 0, -18), type: 'goblin' },
   { pos: new THREE.Vector3(-80, 0, 18), type: 'goblin' },
-  { pos: new THREE.Vector3(84, 0, -18), type: 'golem' },
-  { pos: new THREE.Vector3(18, 0, -84), type: 'golem' },
+  { pos: new THREE.Vector3(86, 0, -18), type: 'golem' },
+  { pos: new THREE.Vector3(18, 0, -86), type: 'golem' },
+  // 4 Scenic Outer Corners!
+  { pos: new THREE.Vector3(-84, 0, 78), type: 'slime' },
+  { pos: new THREE.Vector3(84, 0, 78), type: 'goblin' },
+  { pos: new THREE.Vector3(84, 0, -80), type: 'golem' },
+  { pos: new THREE.Vector3(-84, 0, -80), type: 'goblin' },
 ];
+
+interface HiddenChest {
+  id: string;
+  mesh: THREE.Group;
+  position: THREE.Vector3;
+  respawnTimer: number;
+}
 
 export class MonsterManager {
   private scene: THREE.Scene;
@@ -66,6 +79,7 @@ export class MonsterManager {
 
   monsters: WildMonster[] = [];
   lootChests: RareLootChest[] = [];
+  hiddenChests: HiddenChest[] = [];
   private respawnTimer = 4;
   private seq = 1;
 
@@ -84,6 +98,32 @@ export class MonsterManager {
 
     for (const z of MONSTER_SPAWN_ZONES) {
       this.spawnMonster(z.type, z.pos);
+    }
+  }
+
+  initHiddenChests(spots: THREE.Vector3[]): void {
+    for (const spot of spots) {
+      const g = new THREE.Group();
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(1.05, 0.72, 0.8),
+        toonMat(0x0ea5e9, { emissive: 0x0284c7, emissiveIntensity: 0.45 })
+      );
+      box.position.y = 0.52;
+      box.castShadow = true;
+      const trim = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 0.16, 0.85),
+        toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.55 })
+      );
+      trim.position.y = 0.62;
+      g.add(box, trim);
+      g.position.set(spot.x, 0, spot.z);
+      this.scene.add(g);
+      this.hiddenChests.push({
+        id: `hchest_${this.seq++}`,
+        mesh: g,
+        position: spot.clone(),
+        respawnTimer: 0,
+      });
     }
   }
 
@@ -170,8 +210,8 @@ export class MonsterManager {
   private spawnMonster(type: MonsterType, spot: THREE.Vector3): void {
     const meta = MONSTER_META[type];
     const tier = this.save.getDifficultyTier();
-    const maxHp = meta.baseHp + (tier - 1) * 2;
-    const rewardBase = meta.reward + (tier - 1) * 20;
+    const maxHp = meta.baseHp + (tier - 1) * 3;
+    const rewardBase = meta.reward + (tier - 1) * 10;
     const mesh = this.createMonsterMesh(type);
     mesh.position.copy(spot);
     this.scene.add(mesh);
@@ -320,8 +360,8 @@ export class MonsterManager {
     this.particles.spawnCelebration(m.position);
     this.audio.playGoodDeed(2);
 
-    // Rare Drop Roll (~24% chance to drop a sparkling Rare Loot Chest!)
-    const dropChance = m.type === 'golem' ? 0.3 : 0.22;
+    // Rare Drop Roll (~16–24% chance so rare loot feels genuinely exciting!)
+    const dropChance = m.type === 'golem' ? 0.24 : 0.16;
     if (Math.random() < dropChance) {
       this.spawnRareLootDrop(m.position, false);
       this.particles.spawnFloatingText(m.position, '🎁 ดรอปกล่องสมบัติหายาก!', 'pow');
@@ -370,7 +410,7 @@ export class MonsterManager {
       this.cb.onLootClaimed(`🎁 กล่องสมบัติหายากดรอปบัฟพิเศษ!`, pu, false);
     } else {
       // Jackpot Star Gems!
-      const gems = chest.fromBoss ? 260 : 160;
+      const gems = chest.fromBoss ? 140 : 80;
       const gained = this.save.addGoodness(gems, 1, false);
       this.particles.spawnFloatingText(chest.position, `💎 +${gained} ⭐ แจ็คพอต!`, 'good');
       this.cb.onLootClaimed(`💎 เปิดกล่องสมบัติหายาก! รับถุงเพชรความดี +${gained} ⭐!`, undefined, false);
@@ -394,6 +434,28 @@ export class MonsterManager {
         this.respawnTimer = 11;
         const pick = MONSTER_SPAWN_ZONES[Math.floor(Math.random() * MONSTER_SPAWN_ZONES.length)];
         this.spawnMonster(pick.type, pick.pos);
+      }
+    }
+
+    // Update Hidden Exploration Treasure Chests in Outer Corners!
+    for (const hc of this.hiddenChests) {
+      if (hc.respawnTimer > 0) {
+        hc.respawnTimer = Math.max(0, hc.respawnTimer - dt);
+        if (hc.respawnTimer === 0) hc.mesh.visible = true;
+        continue;
+      }
+      hc.mesh.rotation.y = t * 0.9;
+      hc.mesh.position.y = Math.sin(t * 2) * 0.12;
+      if (Math.hypot(player.position.x - hc.position.x, player.position.z - hc.position.z) < 2.4) {
+        hc.respawnTimer = 85;
+        hc.mesh.visible = false;
+        this.particles.spawnCelebration(hc.position);
+        this.audio.playGoodDeed(4);
+        const gained = this.save.addGoodness(45, 1, false);
+        const bonusPu: PowerUpType | undefined =
+          Math.random() < 0.25 ? (['speed', 'shield', 'thunder', 'magnet'] as PowerUpType[])[Math.floor(Math.random() * 4)] : undefined;
+        this.particles.spawnFloatingText(hc.position, `🗺️ หีบสำรวจลับ +${gained} ⭐!`, 'good');
+        this.cb.onLootClaimed(`🗺️ ค้นพบหีบสมบัติลับมุมแผนที่! รับ +${gained} ⭐`, bonusPu, false);
       }
     }
 
@@ -432,10 +494,11 @@ export class MonsterManager {
         if (m.position.y === 0) m.velY = 0;
       }
 
-      // Ramming a monster with your GTA car!
+      // Ramming a monster with your GTA car (damages car durability too so cars aren't OP!)
       if (isDrivingCar && Math.abs(carSpeed) > 10 && m.hitCooldown <= 0) {
         if (Math.hypot(player.position.x - m.position.x, player.position.z - m.position.z) < 2.6) {
-          this.damageMonsterAt(m.position, 2.0, 5, player.position, 3, '🚗 ชนมอนสเตอร์!');
+          this.damageMonsterAt(m.position, 2.0, 4, player.position, 2, '🚗 ชนมอนสเตอร์!');
+          this.cb.onMonsterRammedByCar?.();
           continue;
         }
       }
@@ -457,12 +520,12 @@ export class MonsterManager {
       const distP = toP.length();
       const moveDir = new THREE.Vector3();
 
-      if (distP < 16 && !player.isKnockedOut()) {
+      if (distP < 19 && !player.isKnockedOut()) {
         moveDir.copy(toP).normalize();
         // Monster melee bump attack if right next to player
-        if (distP < 1.9 && m.attackCooldown <= 0 && !isDrivingCar) {
-          m.attackCooldown = 2.4;
-          player.applyBossKnockback(m.position, this.particles, this.audio, `${meta.icon} โดน${meta.name}ชน!`);
+        if (distP < 2.0 && m.attackCooldown <= 0 && !isDrivingCar) {
+          m.attackCooldown = 1.65;
+          player.applyBossKnockback(m.position, this.particles, this.audio, `${meta.icon} โดน${meta.name}ซัด!`);
         }
       } else {
         const toW = m.wanderTarget.clone().sub(m.position).setY(0);
@@ -502,6 +565,11 @@ export class MonsterManager {
     for (const c of this.lootChests) {
       blips.push({ x: c.position.x, z: c.position.z, color: '#c084fc', radius: 5.2, pulse: true });
     }
+    for (const hc of this.hiddenChests) {
+      if (hc.respawnTimer <= 0) {
+        blips.push({ x: hc.position.x, z: hc.position.z, color: '#38bdf8', radius: 4.2 });
+      }
+    }
     return blips;
   }
 
@@ -523,6 +591,16 @@ export class MonsterManager {
         text: c.fromBoss ? '🎁 กล่องแรร์บอส!' : '🎁 กล่องสมบัติหายาก!',
         className: 'mission-boss',
       });
+    }
+    for (const hc of this.hiddenChests) {
+      if (hc.respawnTimer <= 0) {
+        labels.push({
+          id: hc.id,
+          position: hc.position.clone().add(new THREE.Vector3(0, 2.1, 0)),
+          text: '🗺️ หีบสมบัติลับ!',
+          className: 'mission-cross',
+        });
+      }
     }
     return labels;
   }

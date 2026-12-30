@@ -32,6 +32,7 @@ export class HudController {
   private heartsTextEl = document.getElementById('hearts-text')!;
   private koOverlayEl = document.getElementById('ko-overlay')!;
   private koCountdownEl = document.getElementById('ko-countdown')!;
+  private koPenaltyEl = document.getElementById('ko-penalty')!;
   private staminaFillEl = document.getElementById('stamina-fill')!;
   private streakWrapEl = document.getElementById('streak-wrap')!;
   private streakLabelEl = document.getElementById('streak-label')!;
@@ -82,6 +83,7 @@ export class HudController {
   private speechEls = new Map<string, HTMLDivElement>();
   private lastPoints = Number.NaN;
   private formButtons = new Map<HeroFormId, HTMLButtonElement>();
+  onGadgetClick?: (action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'smoke_bomb' | 'banana_trap') => void;
 
   initHeroForms(onSelect: (id: HeroFormId) => void, onActivate: () => void): void {
     this.formSelectorEl.innerHTML = '';
@@ -254,7 +256,8 @@ export class HudController {
     stopSignCooldown: number,
     onSkateboard: boolean,
     smokeBombCooldown = 0,
-    powerUpTimers?: { speed: number; thunder: number; shield: number; magnet: number }
+    powerUpTimers?: { speed: number; thunder: number; shield: number; magnet: number },
+    heroCarRepairCooldown = 0
   ): void {
     this.equippedBarEl.innerHTML = '';
 
@@ -284,6 +287,14 @@ export class HudController {
       this.equippedBarEl.appendChild(chip);
     }
 
+    const bindChipAction = (
+      chip: HTMLDivElement,
+      action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'smoke_bomb' | 'banana_trap'
+    ) => {
+      chip.classList.add('clickable');
+      chip.addEventListener('click', () => this.onGadgetClick?.(action));
+    };
+
     for (const item of SHOP_ITEMS) {
       if (!save.hasItem(item.id)) continue;
       const chip = document.createElement('div');
@@ -296,12 +307,21 @@ export class HudController {
         } else {
           chip.textContent = '🛑 ป้ายหยุด [R]';
         }
+        bindChipAction(chip, 'stop_sign');
       } else if (item.id === 'skateboard') {
         chip.textContent = onSkateboard ? '🛹 กำลังขี่ [T]' : '🛹 สเก็ตบอร์ด [T]';
+        bindChipAction(chip, 'skateboard');
       } else if (item.id === 'hero_car') {
-        chip.textContent = '🚙 รถฮีโร่ [J]';
+        if (heroCarRepairCooldown > 0) {
+          chip.classList.add('cooldown');
+          chip.textContent = `🔧 ซ่อมรถ ${Math.ceil(heroCarRepairCooldown)}s`;
+        } else {
+          chip.textContent = '🚙 รถฮีโร่ [J]';
+        }
+        bindChipAction(chip, 'hero_car');
       } else if (item.id === 'water_blaster') {
         chip.textContent = '🔫 ปืนฉีดน้ำ [U]';
+        bindChipAction(chip, 'water_blaster');
       } else {
         chip.textContent = `${item.icon} ${item.name}`;
       }
@@ -313,12 +333,14 @@ export class HudController {
       chip.className = `equip-chip ${smokeBombCooldown > 0 ? 'cooldown' : ''}`;
       chip.textContent =
         smokeBombCooldown > 0 ? `💨 ควัน รอ ${Math.ceil(smokeBombCooldown)}s` : '💨 ระเบิดควัน [X]';
+      bindChipAction(chip, 'smoke_bomb');
       this.equippedBarEl.appendChild(chip);
     }
     if (save.hasBlackMarketItem('banana_trap')) {
       const chip = document.createElement('div');
       chip.className = 'equip-chip';
       chip.textContent = '🍌 เปลือกกล้วย [I]';
+      bindChipAction(chip, 'banana_trap');
       this.equippedBarEl.appendChild(chip);
     }
     if (save.hasBlackMarketItem('sneaky_boots')) {
@@ -327,6 +349,13 @@ export class HudController {
       chip.textContent = '🥾 ตีนแมว (+150⭐)';
       this.equippedBarEl.appendChild(chip);
     }
+  }
+
+  setKoPenaltyText(lostPoints: number): void {
+    this.koPenaltyEl.textContent =
+      lostPoints > 0
+        ? `💸 เสียแต้มความดีครึ่งหนึ่ง (-${lostPoints.toLocaleString()} ⭐)`
+        : 'พักฟื้น 10 วินาที แล้วกลับมาลุยต่อ!';
   }
 
   updateHearts(hp: number, maxHp: number, koTimer: number): void {
@@ -364,25 +393,32 @@ export class HudController {
     thiefHp: { hp: number; maxHp: number; knockedOut: boolean } | null,
     bossHp: { hp: number; maxHp: number; knockedOut: boolean; bossType: BossType; level: number; rewardBase: number } | null,
     taxiDest?: string | null,
-    isDrivingCar = false
+    isDrivingCar = false,
+    carDurabilityPct = 100
   ): void {
     this.staminaFillEl.style.width = `${Math.max(0, Math.min(100, stamina))}%`;
 
     if (taxiDest) {
       this.carryBannerEl.classList.remove('hidden');
       this.carryIconEl.textContent = '🚕';
-      this.carryTitleEl.textContent = `ส่งผู้โดยสารไป ${taxiDest}`;
-      this.carrySubEl.textContent = 'ขับตามจุดสีเหลืองบนแผนที่ให้ทันเวลา (+130 ⭐)';
+      this.carryTitleEl.textContent = `ส่งผู้โดยสารไป ${taxiDest} • สภาพรถ ${carDurabilityPct}%`;
+      this.carrySubEl.textContent =
+        carDurabilityPct < 35
+          ? '⚠️ รถควันขึ้นใกล้พัง! แวะอู่ Pay \'n\' Spray ซ่อมได้ (+70 ⭐)'
+          : 'ขับตามจุดสีเหลืองบนแผนที่ให้ทันเวลา (+70 ⭐)';
     } else if (isDrivingCar) {
       this.carryBannerEl.classList.remove('hidden');
-      this.carryIconEl.textContent = '🚗';
-      this.carryTitleEl.textContent = 'กำลังขับรถซิ่งสไตล์ GTA!';
-      this.carrySubEl.textContent = 'WASD ขับ • Shift ไนโตร • Space แตร • Y แท็กซี่ • E ลงรถ';
+      this.carryIconEl.textContent = carDurabilityPct < 35 ? '🔥' : '🚗';
+      this.carryTitleEl.textContent = `กำลังขับรถซิ่ง • สภาพรถ ${carDurabilityPct}%`;
+      this.carrySubEl.textContent =
+        carDurabilityPct < 35
+          ? '⚠️ รถใกล้พังแล้ว! รีบขับเข้าอู่ Pay \'n\' Spray ซ่อม (50 ⭐)'
+          : 'WASD ขับ • Shift ไนโตร • Space แตร • Y แท็กซี่ • E ลงรถ';
     } else if (carryingKitten) {
       this.carryBannerEl.classList.remove('hidden');
       this.carryIconEl.textContent = '🐱';
       this.carryTitleEl.textContent = 'อุ้มลูกแมวอยู่บนหัว!';
-      this.carrySubEl.textContent = 'พาไปคืนเจ้าของที่วงกลมสีส้ม (+110 ⭐)';
+      this.carrySubEl.textContent = 'พาไปคืนเจ้าของที่วงกลมสีส้ม (+65 ⭐)';
     } else if (isEscorting) {
       this.carryBannerEl.classList.remove('hidden');
       this.carryIconEl.textContent = '🚦';
@@ -392,12 +428,12 @@ export class HudController {
       this.carryBannerEl.classList.remove('hidden');
       this.carryIconEl.textContent = '💰';
       this.carryTitleEl.textContent = `ถือกระเป๋าเงินอยู่ ${carriedWallets} ใบ!`;
-      this.carrySubEl.textContent = 'ไปส่งป้อมตำรวจ [E] (+80 ⭐) หรือแอบฮุบ [Q] (-60 ⭐)';
+      this.carrySubEl.textContent = 'ไปส่งป้อมตำรวจ [E] (+45 ⭐) หรือแอบฮุบ [Q]';
     } else if (carriedTrash > 0) {
       this.carryBannerEl.classList.remove('hidden');
       this.carryIconEl.textContent = '🗑️';
       this.carryTitleEl.textContent = `ถือขยะอยู่ ${carriedTrash} ชิ้น`;
-      this.carrySubEl.textContent = 'นำไปทิ้งถังขยะสีเขียวใกล้ๆ (+30 ⭐)';
+      this.carrySubEl.textContent = 'นำไปทิ้งถังขยะสีเขียวใกล้ๆ (+18 ⭐)';
     } else {
       this.carryBannerEl.classList.add('hidden');
     }
@@ -406,7 +442,16 @@ export class HudController {
       this.wantedBannerEl.classList.remove('hidden');
       const lv = Math.max(1, Math.min(5, wantedLevel));
       this.gtaStarsEl.textContent = '★'.repeat(lv) + '☆'.repeat(5 - lv);
-      const policeCarHint = lv >= 3 ? '🚔 รถตำรวจไซเรนออกไล่ล่า!' : 'วิ่งหนีหรือเข้าอู่ Pay \'n\' Spray';
+      const policeCarHint =
+        lv >= 5
+          ? '🚁 ฮ.ตำรวจ+รถ 3 คัน! รีบเข้าอู่ Pay \'n\' Spray!'
+          : lv === 4
+            ? '⚠️ รถตำรวจ 2 คัน + แถบหนามดักถนน!'
+            : lv === 3
+              ? '🚔 รถตำรวจไซเรนออกไล่ดักหน้า!'
+              : lv === 2
+                ? '👮 ตำรวจ 2 นายพุ่งชาร์จไล่ล่า!'
+                : 'วิ่งหนีให้พ้นระยะตำรวจ หรือเข้าอู่ล้างดาว';
       this.wantedSubEl.textContent = `${policeCarHint} (${Math.ceil(wantedTimer)} วิ)`;
     } else {
       this.wantedBannerEl.classList.add('hidden');
@@ -492,6 +537,13 @@ export class HudController {
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = Math.max(4, 9 * scale);
     ctx.strokeRect(nw.mx, nw.my, se.mx - nw.mx, se.my - nw.my);
+
+    // Outer Ring Highway (±64.5) on Minimap!
+    const onw = toMap(-64.5, -64.5);
+    const ose = toMap(64.5, 64.5);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = Math.max(3, 7 * scale);
+    ctx.strokeRect(onw.mx, onw.my, ose.mx - onw.mx, ose.my - onw.my);
 
     const c = toMap(0, 0);
     ctx.fillStyle = '#38bdf8';

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createCartoonCar } from './TrafficManager';
+import { toonMat } from './ToonMaterials';
 import { InputManager } from './InputManager';
 import { BoxCollider, MinimapBlip, RampZone, WorldLabel } from './types';
 import { collidesWithBoxes, lerpAngle, PlayerController } from './PlayerController';
@@ -14,6 +15,13 @@ interface PoliceChaseCar {
   speed: number;
   slipTimer: number;
   bumpCooldown: number;
+  flankSide: number;
+}
+
+interface SpikeStrip {
+  mesh: THREE.Group;
+  position: THREE.Vector3;
+  life: number;
 }
 
 export interface TaxiMission {
@@ -46,11 +54,23 @@ export class VehicleManager {
   carVelY = 0;
   carColor = 0x38bdf8;
   isStolenCar = false;
+  carHp = 100;
+  carMaxHp = 100;
+  heroCarSavedHp = 145;
+  heroCarRepairCooldown = 0;
+  private collisionDmgCooldown = 0;
+  private smokeTimer = 0;
   private rampCooldown = 0;
   private dustTimer = 0;
+  private carSpinTimer = 0;
 
-  // GTA Police Siren Chase Cars (Spawn at Wanted ★3–★5!)
+  // GTA Police Siren Chase Cars (★3=1, ★4=2+SpikeStrips, ★5=3+Helicopter!)
   policeCars: PoliceChaseCar[] = [];
+  spikeStrips: SpikeStrip[] = [];
+  private policeChopper: THREE.Group | null = null;
+  private chopperPos = new THREE.Vector3(0, 20, -40);
+  private chopperAngle = 0;
+  private spikeDeployTimer = 5.5;
   private sirenTimer = 0;
 
   // GTA Taxi Side-Job
@@ -59,6 +79,7 @@ export class VehicleManager {
   onTaxiCompleted?: (destName: string) => void;
   onPoliceCarCaughtPlayer?: (pos: THREE.Vector3) => void;
   onVehicleRampStunt?: (pos: THREE.Vector3) => void;
+  onCarBroken?: (wasHeroCar: boolean) => void;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -68,6 +89,9 @@ export class VehicleManager {
     this.exitCar(player, false);
     this.isDriving = true;
     this.isStolenCar = isStolen;
+    this.carMaxHp = isStolen ? 100 : 145;
+    // Personal Hero Car remembers its wear/damage so re-summoning cannot free-heal!
+    this.carHp = isStolen ? 100 : Math.max(10, Math.min(145, this.heroCarSavedHp));
     this.carColor = color;
     this.carPos.set(pos.x, 0.16, pos.z);
     this.carYaw = yaw;
@@ -85,8 +109,34 @@ export class VehicleManager {
     audio.playCarHorn();
   }
 
+  getDurabilityPct(): number {
+    if (!this.isDriving || this.carMaxHp <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((this.carHp / this.carMaxHp) * 100)));
+  }
+
+  damageCar(amount: number, player: PlayerController, particles: ParticleSystem, audio: AudioManager): void {
+    if (!this.isDriving) return;
+    this.carHp = Math.max(0, this.carHp - amount);
+    if (this.carHp <= 0) {
+      const wasHero = !this.isStolenCar;
+      const breakPos = this.carPos.clone();
+      if (wasHero) {
+        this.heroCarSavedHp = 145;
+        this.heroCarRepairCooldown = 35;
+      }
+      this.exitCar(player, true);
+      particles.spawnHitBurst(breakPos.clone().add(new THREE.Vector3(0, 1.2, 0)), true);
+      particles.spawnFloatingText(breakPos, '💥 รถพังควันโขมง!!', 'bad');
+      audio.playBossSlam();
+      this.onCarBroken?.(wasHero);
+    }
+  }
+
   exitCar(player: PlayerController, keepParked = true): void {
     if (!this.isDriving) return;
+    if (!this.isStolenCar && this.carHp > 0) {
+      this.heroCarSavedHp = this.carHp;
+    }
     this.isDriving = false;
     if (this.carMesh) {
       this.scene.remove(this.carMesh);
@@ -107,6 +157,8 @@ export class VehicleManager {
     const nextColor = REPAINT_COLORS[Math.floor(Math.random() * REPAINT_COLORS.length)];
     this.carColor = nextColor;
     this.isStolenCar = false;
+    this.carHp = this.carMaxHp;
+    this.heroCarSavedHp = 145;
     this.scene.remove(this.carMesh);
     this.carMesh = createCartoonCar(nextColor, false);
     this.carMesh.position.copy(this.carPos);
@@ -146,6 +198,77 @@ export class VehicleManager {
     this.taxiMission = null;
   }
 
+  getNearestPoliceCarDist(playerPos: THREE.Vector3): number {
+    let best = Infinity;
+    for (const pc of this.policeCars) {
+      const d = Math.hypot(pc.position.x - playerPos.x, pc.position.z - playerPos.z);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  hasChopperActive(): boolean {
+    return this.policeChopper !== null;
+  }
+
+  private createSpikeStripMesh(yaw: number): THREE.Group {
+    const g = new THREE.Group();
+    const bar = new THREE.Mesh(
+      new THREE.BoxGeometry(5.2, 0.16, 0.65),
+      toonMat(0x1e293b, { emissive: 0xf97316, emissiveIntensity: 0.35 })
+    );
+    bar.position.y = 0.22;
+    g.add(bar);
+    const spikeMat = toonMat(0xf97316, { emissive: 0xfacc15, emissiveIntensity: 0.55 });
+    for (let i = -2.2; i <= 2.2; i += 0.55) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.36, 4), spikeMat);
+      sp.position.set(i, 0.42, 0);
+      g.add(sp);
+    }
+    g.rotation.y = yaw;
+    return g;
+  }
+
+  private createPoliceChopper(): THREE.Group {
+    const g = new THREE.Group();
+    const blue = toonMat(0x1e3a8a);
+    const white = toonMat(0xf8fafc);
+    const glass = toonMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.3 });
+
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1.85, 14, 12), blue);
+    body.scale.set(0.95, 0.85, 1.45);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.35, 2.2), white);
+    const cockpit = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 10), glass);
+    cockpit.position.set(0, 0.15, 1.35);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.6, 4.4), blue);
+    tail.position.set(0, 0.25, -3.2);
+    const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 0.9), white);
+    tailFin.position.set(0, 0.75, -5.2);
+
+    const topRotor = new THREE.Group();
+    topRotor.name = 'top_rotor';
+    topRotor.position.y = 1.85;
+    const b1 = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.12, 0.38), toonMat(0x0f172a));
+    const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 8.5), toonMat(0x0f172a));
+    topRotor.add(b1, b2);
+
+    // Dramatic translucent spotlight cone shining down on the wanted player!
+    const spotCone = new THREE.Mesh(
+      new THREE.ConeGeometry(5.5, 20, 18, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    spotCone.position.set(0, -10.5, 0);
+
+    g.add(body, stripe, cockpit, tail, tailFin, topRotor, spotCone);
+    return g;
+  }
+
   slipPoliceCarNear(pos: THREE.Vector3, radius: number): boolean {
     for (const pc of this.policeCars) {
       if (pc.slipTimer <= 0 && pc.position.distanceTo(pos) < radius + 1.8) {
@@ -170,6 +293,8 @@ export class VehicleManager {
     particles: ParticleSystem
   ): void {
     if (this.rampCooldown > 0) this.rampCooldown = Math.max(0, this.rampCooldown - dt);
+    if (this.collisionDmgCooldown > 0) this.collisionDmgCooldown = Math.max(0, this.collisionDmgCooldown - dt);
+    if (this.heroCarRepairCooldown > 0) this.heroCarRepairCooldown = Math.max(0, this.heroCarRepairCooldown - dt);
 
     // 1. Update Player-Driven Car!
     if (this.isDriving && this.carMesh) {
@@ -177,31 +302,43 @@ export class VehicleManager {
         this.exitCar(player, true);
       } else {
         const axes = input.getMoveAxes();
-        const accelInput = -axes.z; // W = +1 forward, S = -1 reverse
-        const steerInput = -axes.x; // A = left (+yaw), D = right (-yaw)
-        const nitro = input.isSprinting() && player.stamina > 3;
-
-        if (nitro && Math.abs(accelInput) > 0.1) {
-          player.stamina = Math.max(0, player.stamina - 22 * dt);
-        } else {
-          player.stamina = Math.min(100, player.stamina + 20 * dt);
+        const accelInput = this.carSpinTimer > 0 ? 0 : -axes.z;
+        const steerInput = this.carSpinTimer > 0 ? 2.4 : -axes.x;
+        const nitro = this.carSpinTimer <= 0 && input.isSprinting() && player.stamina > 3;
+        if (this.carSpinTimer > 0) {
+          this.carSpinTimer = Math.max(0, this.carSpinTimer - dt);
+          this.carYaw += dt * 7.5;
+          this.carSpeed *= Math.max(0, 1 - dt * 3.2);
         }
 
-        const speedSkill = 1 + save.getSkillLevel('speed') * 0.04;
-        const maxFwd = (nitro ? 30 : 22) * speedSkill;
-        const maxRev = -11;
+        if (nitro && Math.abs(accelInput) > 0.1) {
+          player.stamina = Math.max(0, player.stamina - 28 * dt);
+        } else {
+          player.stamina = Math.min(100, player.stamina + 16 * dt);
+        }
+
+        // Driving wear & tear: cars eventually wear out and break down if abused!
+        if (Math.abs(this.carSpeed) > 1.5) {
+          const wear = nitro ? 3.8 : 1.75;
+          this.damageCar(wear * dt, player, particles, audio);
+          if (!this.isDriving) return;
+        }
+
+        const speedSkill = 1 + save.getSkillLevel('speed') * 0.025;
+        const maxFwd = (nitro ? 27 : 20.5) * speedSkill;
+        const maxRev = -10;
 
         if (accelInput > 0.05) {
-          this.carSpeed = Math.min(maxFwd, this.carSpeed + (nitro ? 34 : 24) * dt);
+          this.carSpeed = Math.min(maxFwd, this.carSpeed + (nitro ? 30 : 21) * dt);
         } else if (accelInput < -0.05) {
-          this.carSpeed = Math.max(maxRev, this.carSpeed - 26 * dt);
+          this.carSpeed = Math.max(maxRev, this.carSpeed - 24 * dt);
         } else {
           this.carSpeed *= Math.max(0, 1 - dt * 3.8);
         }
 
         if (Math.abs(this.carSpeed) > 0.8) {
           const turnSign = this.carSpeed >= 0 ? 1 : -1;
-          this.carYaw += steerInput * turnSign * 2.55 * dt;
+          this.carYaw += steerInput * turnSign * 2.45 * dt;
         }
 
         const vx = Math.sin(this.carYaw) * this.carSpeed;
@@ -210,10 +347,25 @@ export class VehicleManager {
         const nextZ = this.carPos.z + vz * dt;
 
         const r = 1.45;
+        let hitWall = false;
         if (!collidesWithBoxes(nextX, this.carPos.z, r, colliders)) this.carPos.x = nextX;
-        else this.carSpeed *= -0.35;
+        else {
+          if (Math.abs(this.carSpeed) > 6) hitWall = true;
+          this.carSpeed *= -0.35;
+        }
         if (!collidesWithBoxes(this.carPos.x, nextZ, r, colliders)) this.carPos.z = nextZ;
-        else this.carSpeed *= -0.35;
+        else {
+          if (Math.abs(this.carSpeed) > 6) hitWall = true;
+          this.carSpeed *= -0.35;
+        }
+
+        if (hitWall && this.collisionDmgCooldown <= 0) {
+          this.collisionDmgCooldown = 0.55;
+          particles.spawnHitBurst(this.carPos.clone().add(new THREE.Vector3(0, 1.0, 0)), false);
+          audio.playCarHorn();
+          this.damageCar(14, player, particles, audio);
+          if (!this.isDriving) return;
+        }
 
         const limit = worldHalfSize - 2.6;
         this.carPos.x = Math.max(-limit, Math.min(limit, this.carPos.x));
@@ -224,12 +376,23 @@ export class VehicleManager {
           for (const ramp of ramps) {
             if (Math.hypot(this.carPos.x - ramp.position.x, this.carPos.z - ramp.position.z) < ramp.radius + 0.8) {
               this.rampCooldown = 1.4;
-              this.carVelY = 14.2;
+              this.carVelY = 13.8;
               audio.playRampBoost();
               particles.spawnHitBurst(this.carPos.clone(), true);
+              this.damageCar(8, player, particles, audio);
+              if (!this.isDriving) return;
               this.onVehicleRampStunt?.(this.carPos.clone());
               break;
             }
+          }
+        }
+
+        // Damaged car engine smoke warning (< 40% durability)
+        if (this.carHp / this.carMaxHp < 0.4) {
+          this.smokeTimer -= dt;
+          if (this.smokeTimer <= 0) {
+            this.smokeTimer = 0.14;
+            particles.spawnDust(this.carPos.clone().add(new THREE.Vector3(0, 1.1, 0)));
           }
         }
 
@@ -271,34 +434,112 @@ export class VehicleManager {
       }
     }
 
-    // 2. GTA Police Siren Chase Cars (★3 = 1 Police Car, ★5 = 2 Police Cars!)
-    const desiredPoliceCars = wantedTimer > 0 ? (wantedLevel >= 5 ? 2 : wantedLevel >= 3 ? 1 : 0) : 0;
+    // 2. Smart GTA Police Siren Chase Squad (★3=1, ★4=2+SpikeStrips, ★5=3+Helicopter!)
+    const desiredPoliceCars =
+      wantedTimer > 0 ? (wantedLevel >= 5 ? 3 : wantedLevel === 4 ? 2 : wantedLevel === 3 ? 1 : 0) : 0;
     while (this.policeCars.length < desiredPoliceCars) {
+      const idx = this.policeCars.length;
       const mesh = createCartoonCar(0x1e3a8a, true);
-      const ang = Math.random() * Math.PI * 2;
+      const fwdAng = Math.atan2(player.velocity.x, player.velocity.z);
+      const ang = Number.isFinite(fwdAng) ? fwdAng + (idx - 1) * 0.7 : Math.random() * Math.PI * 2;
       const sp = new THREE.Vector3(
-        Math.max(-worldHalfSize + 6, Math.min(worldHalfSize - 6, player.position.x + Math.cos(ang) * 30)),
+        Math.max(-worldHalfSize + 6, Math.min(worldHalfSize - 6, player.position.x + Math.sin(ang) * 32)),
         0.16,
-        Math.max(-worldHalfSize + 6, Math.min(worldHalfSize - 6, player.position.z + Math.sin(ang) * 30))
+        Math.max(-worldHalfSize + 6, Math.min(worldHalfSize - 6, player.position.z + Math.cos(ang) * 32))
       );
       mesh.position.copy(sp);
       this.scene.add(mesh);
-      this.policeCars.push({ mesh, position: sp, yaw: 0, speed: 15.5, slipTimer: 0, bumpCooldown: 0 });
+      this.policeCars.push({
+        mesh,
+        position: sp,
+        yaw: 0,
+        speed: 17.0,
+        slipTimer: 0,
+        bumpCooldown: 0,
+        flankSide: idx === 0 ? 0 : idx === 1 ? 1 : -1,
+      });
     }
     while (this.policeCars.length > desiredPoliceCars) {
       const removed = this.policeCars.pop()!;
       this.scene.remove(removed.mesh);
     }
 
+    // 3. ★4–★5 Road Spike Strips!
+    if (wantedTimer > 0 && wantedLevel >= 4 && this.policeCars.length > 0) {
+      this.spikeDeployTimer -= dt;
+      if (this.spikeDeployTimer <= 0 && this.spikeStrips.length < 3) {
+        this.spikeDeployTimer = wantedLevel >= 5 ? 6.0 : 8.0;
+        const moveDir = player.velocity.clone().setY(0);
+        if (moveDir.lengthSq() > 4) {
+          moveDir.normalize();
+          const dropPos = player.position.clone().addScaledVector(moveDir, 19);
+          dropPos.x = Math.max(-worldHalfSize + 5, Math.min(worldHalfSize - 5, dropPos.x));
+          dropPos.z = Math.max(-worldHalfSize + 5, Math.min(worldHalfSize - 5, dropPos.z));
+          if (!collidesWithBoxes(dropPos.x, dropPos.z, 1.5, colliders)) {
+            const yaw = Math.atan2(moveDir.x, moveDir.z);
+            const sm = this.createSpikeStripMesh(yaw);
+            sm.position.set(dropPos.x, 0.02, dropPos.z);
+            this.scene.add(sm);
+            this.spikeStrips.push({ mesh: sm, position: new THREE.Vector3(dropPos.x, 0, dropPos.z), life: 15 });
+          }
+        }
+      }
+    } else if (wantedTimer <= 0 && this.spikeStrips.length > 0) {
+      for (const s of this.spikeStrips) this.scene.remove(s.mesh);
+      this.spikeStrips = [];
+    }
+
+    for (let i = this.spikeStrips.length - 1; i >= 0; i--) {
+      const s = this.spikeStrips[i];
+      s.life -= dt;
+      if (s.life <= 0) {
+        this.scene.remove(s.mesh);
+        this.spikeStrips.splice(i, 1);
+        continue;
+      }
+      if (this.isDriving && Math.hypot(this.carPos.x - s.position.x, this.carPos.z - s.position.z) < 2.6) {
+        this.scene.remove(s.mesh);
+        this.spikeStrips.splice(i, 1);
+        this.carSpinTimer = 1.45;
+        particles.spawnHitBurst(this.carPos.clone().add(new THREE.Vector3(0, 0.8, 0)), true);
+        particles.spawnFloatingText(this.carPos, '🛞 เหยียบแถบหนามตำรวจ! ยางแตก!', 'bad');
+        audio.playCarHorn();
+        this.damageCar(32, player, particles, audio);
+      }
+    }
+
+    // 4. ★5 Police Spotlight Helicopter!
+    if (wantedTimer > 0 && wantedLevel >= 5) {
+      if (!this.policeChopper) {
+        this.policeChopper = this.createPoliceChopper();
+        this.chopperPos.set(player.position.x, 20, player.position.z - 25);
+        this.policeChopper.position.copy(this.chopperPos);
+        this.scene.add(this.policeChopper);
+      }
+      this.chopperAngle += dt * 0.9;
+      const desiredX = player.position.x + Math.cos(this.chopperAngle) * 7.5;
+      const desiredZ = player.position.z + Math.sin(this.chopperAngle) * 7.5;
+      this.chopperPos.x = THREE.MathUtils.lerp(this.chopperPos.x, desiredX, Math.min(1, dt * 2.2));
+      this.chopperPos.z = THREE.MathUtils.lerp(this.chopperPos.z, desiredZ, Math.min(1, dt * 2.2));
+      this.policeChopper.position.set(this.chopperPos.x, 20 + Math.sin(this.chopperAngle * 2) * 0.5, this.chopperPos.z);
+      this.policeChopper.rotation.y = Math.atan2(player.position.x - this.chopperPos.x, player.position.z - this.chopperPos.z);
+      const rotor = this.policeChopper.getObjectByName('top_rotor');
+      if (rotor) rotor.rotation.y += dt * 28;
+    } else if (this.policeChopper) {
+      this.scene.remove(this.policeChopper);
+      this.policeChopper = null;
+    }
+
     if (this.policeCars.length > 0) {
       this.sirenTimer -= dt;
       if (this.sirenTimer <= 0) {
-        this.sirenTimer = 2.4;
+        this.sirenTimer = 2.2;
         audio.playWhistle();
       }
     }
 
     const flash = Math.sin(performance.now() * 0.022) > 0;
+    const limitCar = worldHalfSize - 3.0;
     for (const pc of this.policeCars) {
       if (pc.bumpCooldown > 0) pc.bumpCooldown -= dt;
       const redL = pc.mesh.getObjectByName('siren_red') as THREE.Mesh | undefined;
@@ -313,21 +554,52 @@ export class VehicleManager {
         continue;
       }
 
-      const toP = player.position.clone().sub(pc.position).setY(0);
-      const dist = toP.length();
-      if (dist > 0.5) {
-        toP.normalize();
-        const chaseSpd = wantedLevel >= 5 ? 18.2 : 15.2;
-        const nx = pc.position.x + toP.x * chaseSpd * dt;
-        const nz = pc.position.z + toP.z * chaseSpd * dt;
-        if (!collidesWithBoxes(nx, pc.position.z, 1.4, colliders)) pc.position.x = nx;
-        if (!collidesWithBoxes(pc.position.x, nz, 1.4, colliders)) pc.position.z = nz;
-        pc.yaw = lerpAngle(pc.yaw, Math.atan2(toP.x, toP.z), Math.min(1, dt * 7));
+      const rawDist = Math.hypot(player.position.x - pc.position.x, player.position.z - pc.position.z);
+
+      // If left far behind (> 68m), intercept unit cuts ahead of the player like GTA!
+      if (rawDist > 68) {
+        const fwd = player.velocity.clone().setY(0);
+        if (fwd.lengthSq() > 1) fwd.normalize();
+        else fwd.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+        const side = new THREE.Vector3(-fwd.z * pc.flankSide * 10, 0, fwd.x * pc.flankSide * 10);
+        const rx = Math.max(-limitCar, Math.min(limitCar, player.position.x + fwd.x * 38 + side.x));
+        const rz = Math.max(-limitCar, Math.min(limitCar, player.position.z + fwd.z * 38 + side.z));
+        if (!collidesWithBoxes(rx, rz, 1.5, colliders)) {
+          pc.position.set(rx, 0.16, rz);
+        }
+      }
+
+      // Smart Lead-Target Interception + Flanking PIT maneuver + Building Avoidance!
+      const leadTime = rawDist < 9 ? 0.12 : 0.45 + Math.abs(pc.flankSide) * 0.25;
+      const flankVec = new THREE.Vector3(-player.velocity.z, 0, player.velocity.x);
+      if (flankVec.lengthSq() > 0.5 && rawDist > 8) {
+        flankVec.normalize().multiplyScalar(pc.flankSide * 5.2);
+      } else {
+        flankVec.set(0, 0, 0);
+      }
+      const aimTarget = player.position.clone().addScaledVector(player.velocity, leadTime).add(flankVec);
+      const toAim = aimTarget.sub(pc.position).setY(0);
+      if (toAim.lengthSq() > 0.1) {
+        toAim.normalize();
+        const baseAng = Math.atan2(toAim.x, toAim.z);
+        const chaseSpd = wantedLevel >= 5 ? 21.8 : wantedLevel === 4 ? 19.6 : 17.6;
+        const steerTests = [0, 0.65, -0.65, 1.35, -1.35, 2.1, -2.1];
+        for (const off of steerTests) {
+          const ang = baseAng + off;
+          const nx = pc.position.x + Math.sin(ang) * chaseSpd * dt;
+          const nz = pc.position.z + Math.cos(ang) * chaseSpd * dt;
+          if (!collidesWithBoxes(nx, nz, 1.4, colliders)) {
+            pc.position.x = Math.max(-limitCar, Math.min(limitCar, nx));
+            pc.position.z = Math.max(-limitCar, Math.min(limitCar, nz));
+            pc.yaw = lerpAngle(pc.yaw, ang, Math.min(1, dt * 8.5));
+            break;
+          }
+        }
         pc.mesh.position.copy(pc.position);
         pc.mesh.rotation.y = pc.yaw;
       }
 
-      if (dist < 2.8 && pc.bumpCooldown <= 0 && !player.isKnockedOut()) {
+      if (rawDist < 3.0 && pc.bumpCooldown <= 0 && !player.isKnockedOut()) {
         pc.bumpCooldown = 3.2;
         this.onPoliceCarCaughtPlayer?.(player.position.clone());
       }
@@ -338,6 +610,12 @@ export class VehicleManager {
     const blips: MinimapBlip[] = [];
     for (const pc of this.policeCars) {
       blips.push({ x: pc.position.x, z: pc.position.z, color: '#2563eb', radius: 6, pulse: true });
+    }
+    for (const s of this.spikeStrips) {
+      blips.push({ x: s.position.x, z: s.position.z, color: '#f97316', radius: 4.5, pulse: true });
+    }
+    if (this.policeChopper) {
+      blips.push({ x: this.chopperPos.x, z: this.chopperPos.z, color: '#ef4444', radius: 6.5, pulse: true });
     }
     if (this.taxiMission) {
       blips.push({
@@ -359,6 +637,14 @@ export class VehicleManager {
         position: this.taxiMission.destPos.clone().add(new THREE.Vector3(0, 3.0, 0)),
         text: `🚕 ส่งผู้โดยสาร: ${this.taxiMission.destName}`,
         className: 'mission-money',
+      });
+    }
+    for (let i = 0; i < this.spikeStrips.length; i++) {
+      labels.push({
+        id: `lbl_spike_${i}`,
+        position: this.spikeStrips[i].position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+        text: '⚠️ แถบหนามตำรวจ!',
+        className: 'mission-thief',
       });
     }
     return labels;

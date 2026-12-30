@@ -33,8 +33,8 @@ export class PowerUpManager {
   constructor(scene: THREE.Scene, spots: THREE.Vector3[]) {
     this.scene = scene;
     this.spots = spots;
-    // Seed 5 initial power-ups for solo mode
-    for (let i = 0; i < 5; i++) {
+    // Seed 3 initial power-ups for solo mode (harder balance)
+    for (let i = 0; i < 3; i++) {
       this.spawnLocalOne();
     }
   }
@@ -131,10 +131,10 @@ export class PowerUpManager {
   update(dt: number, playerPos: THREE.Vector3): void {
     const t = performance.now() * 0.003;
 
-    if (!this.isOnlineMode && this.nodes.size < 5) {
+    if (!this.isOnlineMode && this.nodes.size < 3) {
       this.localRespawnTimer -= dt;
       if (this.localRespawnTimer <= 0) {
-        this.localRespawnTimer = 8.5;
+        this.localRespawnTimer = 18.0;
         this.spawnLocalOne();
       }
     }

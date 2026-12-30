@@ -15,7 +15,7 @@ export type BlackMarketItemId = 'smoke_bomb' | 'sneaky_boots' | 'shadow_form' | 
 
 export type HeroFormId = 'hulk' | 'quicksilver' | 'gravity' | 'ninja' | 'shadow';
 
-export type SkillUpgradeId = 'power' | 'speed' | 'fever' | 'fortune';
+export type SkillUpgradeId = 'power' | 'speed' | 'fever' | 'fortune' | 'pet_attack';
 
 export type HatId =
   | 'none'
@@ -47,40 +47,40 @@ export const POWER_UP_DEFS: Record<PowerUpType, PowerUpDef> = {
     icon: '🚀',
     name: 'ซูเปอร์สปีด',
     color: 0x38bdf8,
-    duration: 12,
-    description: 'วิ่งเร็วสุดขีด +65% ไม่เสียพลังวิ่ง 12 วิ!',
+    duration: 8,
+    description: 'วิ่งเร็วขึ้น +40% ไม่เสียพลังวิ่ง 8 วิ!',
   },
   thunder: {
     type: 'thunder',
     icon: '💥',
     name: 'หมัดสายฟ้า',
     color: 0xf97316,
-    duration: 12,
-    description: 'ต่อยแรง x2.5 กระเด็นไกล 12 วิ!',
+    duration: 8,
+    description: 'ต่อยแรง x1.6 กระเด็นไกล 8 วิ!',
   },
   shield: {
     type: 'shield',
     icon: '🛡️',
     name: 'บาเรียอมตะ',
     color: 0xfacc15,
-    duration: 12,
-    description: 'เกราะทองกันรถชน กันท่าบอส กันเพื่อนต่อย 12 วิ!',
+    duration: 7,
+    description: 'เกราะทองกันรถชน กันท่าบอส กันเพื่อนต่อย 7 วิ!',
   },
   magnet: {
     type: 'magnet',
     icon: '🧲',
-    name: 'ดาวดูดทรัพย์ x2',
+    name: 'ดาวดูดทรัพย์',
     color: 0x22c55e,
-    duration: 12,
-    description: 'ดูดเงินไกล 28 ม. + แต้มความดีคูณ x2 นาน 12 วิ!',
+    duration: 8,
+    description: 'ดูดเงินไกล 22 ม. + แต้มความดีคูณ x1.4 นาน 8 วิ!',
   },
   fever: {
     type: 'fever',
     icon: '⚡',
-    name: 'ลูกแก้วแปลงร่างทันที',
+    name: 'ลูกแก้วพลังแปลงร่าง',
     color: 0xa855f7,
     duration: 0,
-    description: 'เติมเกจแปลงร่างฮีโร่เต็ม 100% ทันที!',
+    description: 'เติมเกจแปลงร่างฮีโร่ทันที +55%!',
   },
 };
 

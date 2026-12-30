@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createSDCharacter, SDCharacterRig } from './CharacterFactory';
+import { createCartoonCar } from './TrafficManager';
 import { lerpAngle, PlayerController, PunchHitPayload } from './PlayerController';
 import { BossType, HatId, HeroFormId, MinimapBlip, PowerUpType, WorldLabel } from './types';
 import { NetPowerUp } from './PowerUpManager';
@@ -33,12 +34,16 @@ export interface NetPlayerState {
   reputation: number;
   wanted: boolean;
   hp?: number;
+  drivingCar?: boolean;
+  carColor?: number;
 }
 
 interface RemotePlayer {
   id: string;
   state: NetPlayerState;
   rig: SDCharacterRig;
+  carMesh: THREE.Group | null;
+  carColor: number;
   pos: THREE.Vector3;
   yaw: number;
   lastPunchSeq: number;
@@ -105,6 +110,7 @@ export interface MultiplayerCallbacks {
   onRoomPowerUpsSnapshot: (list: NetPowerUp[]) => void;
   onRoomPowerUpSpawned: (item: NetPowerUp) => void;
   onRoomPowerUpClaimed: (id: string, powerType: PowerUpType, byId: string, byName: string) => void;
+  onRoomReset?: (room: string, wipePlayers: boolean, powerUps: NetPowerUp[]) => void;
   onToast: (msg: string, variant?: 'good' | 'bad' | 'alert' | 'normal') => void;
 }
 
@@ -217,6 +223,7 @@ export class MultiplayerManager {
   private clearPeers(): void {
     for (const p of this.peers.values()) {
       this.scene.remove(p.rig.root);
+      if (p.carMesh) this.scene.remove(p.carMesh);
     }
     this.peers.clear();
   }
@@ -233,6 +240,8 @@ export class MultiplayerManager {
         id: state.id,
         state,
         rig,
+        carMesh: null,
+        carColor: 0x38bdf8,
         pos: new THREE.Vector3(state.x, state.y, state.z),
         yaw: state.yaw,
         lastPunchSeq: state.punchSeq,
@@ -248,6 +257,24 @@ export class MultiplayerManager {
         peer.punchAnimTimer = 0.28;
       }
       peer.state = state;
+    }
+
+    // Sync peer GTA driven vehicle mesh so friends see each other's cars!
+    const isDriving = Boolean(state.drivingCar);
+    const desiredCarColor = typeof state.carColor === 'number' ? state.carColor : 0x38bdf8;
+    peer.rig.root.visible = !isDriving;
+    if (isDriving) {
+      if (!peer.carMesh || peer.carColor !== desiredCarColor) {
+        if (peer.carMesh) this.scene.remove(peer.carMesh);
+        peer.carColor = desiredCarColor;
+        peer.carMesh = createCartoonCar(desiredCarColor, false);
+        peer.carMesh.position.copy(peer.pos);
+        peer.carMesh.rotation.y = peer.yaw;
+        this.scene.add(peer.carMesh);
+      }
+      peer.carMesh.visible = true;
+    } else if (peer.carMesh) {
+      peer.carMesh.visible = false;
     }
 
     // Sync peer visual accessories
@@ -304,6 +331,7 @@ export class MultiplayerManager {
       const existing = this.peers.get(id);
       if (existing) {
         this.scene.remove(existing.rig.root);
+        if (existing.carMesh) this.scene.remove(existing.carMesh);
         this.peers.delete(id);
         this.cb.onToast(`🚪 ${existing.state.name} ออกจากห้องแล้ว`, 'normal');
       }
@@ -377,6 +405,9 @@ export class MultiplayerManager {
         String(msg.byId ?? ''),
         String(msg.byName ?? 'เพื่อน')
       );
+    } else if (type === 'room_reset') {
+      const list = Array.isArray(msg.powerUps) ? (msg.powerUps as NetPowerUp[]) : [];
+      this.cb.onRoomReset?.(String(msg.room ?? this.myRoom), Boolean(msg.wipePlayers), list);
     }
   }
 
@@ -504,7 +535,9 @@ export class MultiplayerManager {
     save: SaveManager,
     carryingWallet: boolean,
     carryingKitten: boolean,
-    isWanted: boolean
+    isWanted: boolean,
+    drivingCar = false,
+    carColor = 0x38bdf8
   ): void {
     // Reconnect gently if disconnected after joining
     if (this.hasJoined && !this.connected) {
@@ -545,6 +578,8 @@ export class MultiplayerManager {
             reputation: save.data.reputation,
             wanted: isWanted,
             hp: player.hp,
+            drivingCar,
+            carColor,
           },
         });
       }
@@ -561,6 +596,10 @@ export class MultiplayerManager {
 
       peer.rig.root.position.copy(peer.pos);
       peer.rig.root.rotation.y = peer.yaw;
+      if (peer.carMesh && peer.carMesh.visible) {
+        peer.carMesh.position.set(peer.pos.x, Math.max(0.16, peer.pos.y), peer.pos.z);
+        peer.carMesh.rotation.y = peer.yaw;
+      }
 
       const punchProgress = peer.punchAnimTimer > 0 ? 1 - peer.punchAnimTimer / 0.28 : 0;
       peer.rig.animate(
@@ -623,9 +662,9 @@ export class MultiplayerManager {
       const hearts = peerHp > 0 ? ' ' + '❤️'.repeat(peerHp) : ' 💫KO';
       const badge = p.state.wanted
         ? p.state.dizzy
-          ? `🎯 [E] จับ ${p.state.name} (+120⭐)!`
+          ? `🎯 [E] จับ ${p.state.name} (+75⭐)!`
           : `🎯 ค่าหัว ${p.state.name}${hearts}`
-        : `👤 ${p.state.name}${hearts}`;
+        : `${p.state.drivingCar ? '🚗' : '👤'} ${p.state.name}${hearts}`;
       labels.push({
         id: `peer_${p.id}`,
         position: p.pos.clone().add(new THREE.Vector3(0, yOffset, 0)),

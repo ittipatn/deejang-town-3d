@@ -3,7 +3,7 @@ import { toonMat } from './ToonMaterials';
 
 export interface CartoonCar {
   mesh: THREE.Group;
-  lane: 'outer' | 'inner';
+  lane: 'outer' | 'inner' | 'hw_outer' | 'hw_inner';
   progress: number;
   speed: number;
   currentSpeed: number;
@@ -17,11 +17,13 @@ export class TrafficManager {
   cars: CartoonCar[] = [];
   private outerHalf = 30.2;
   private innerHalf = 25.8;
+  private hwOuterHalf = 66.3;
+  private hwInnerHalf = 62.7;
 
   constructor(scene: THREE.Scene) {
     const carColors = [0xfb7185, 0x38bdf8, 0xfacc15, 0x34d399, 0xa78bfa, 0xfb923c];
 
-    // 4 cars clockwise on outer lane, 3 cars counter-clockwise on inner lane
+    // Inner Town Loop: 4 cars clockwise on outer lane, 3 cars counter-clockwise on inner lane
     for (let i = 0; i < 4; i++) {
       const col = carColors[i % carColors.length];
       const mesh = createCartoonCar(col);
@@ -49,6 +51,40 @@ export class TrafficManager {
         progress: i / 3 + 0.12,
         speed: 0.04,
         currentSpeed: 0.04,
+        position: new THREE.Vector3(),
+        yaw: 0,
+        bodyColor: col,
+        hijackedRespawnTimer: 0,
+      });
+    }
+
+    // Outer Ring Highway (±64.5): 6 fast scenic cars cruising around the outer biomes!
+    for (let i = 0; i < 3; i++) {
+      const col = carColors[(i + 1) % carColors.length];
+      const mesh = createCartoonCar(col);
+      scene.add(mesh);
+      this.cars.push({
+        mesh,
+        lane: 'hw_outer',
+        progress: i / 3,
+        speed: 0.021 + (i % 2) * 0.003,
+        currentSpeed: 0.021,
+        position: new THREE.Vector3(),
+        yaw: 0,
+        bodyColor: col,
+        hijackedRespawnTimer: 0,
+      });
+    }
+    for (let i = 0; i < 3; i++) {
+      const col = carColors[(i + 4) % carColors.length];
+      const mesh = createCartoonCar(col);
+      scene.add(mesh);
+      this.cars.push({
+        mesh,
+        lane: 'hw_inner',
+        progress: i / 3 + 0.16,
+        speed: 0.023,
+        currentSpeed: 0.023,
         position: new THREE.Vector3(),
         yaw: 0,
         bodyColor: col,
@@ -128,8 +164,15 @@ export class TrafficManager {
         if (car.hijackedRespawnTimer > 0) continue;
       }
 
-      const half = car.lane === 'outer' ? this.outerHalf : this.innerHalf;
-      const cw = car.lane === 'outer';
+      const half =
+        car.lane === 'outer'
+          ? this.outerHalf
+          : car.lane === 'inner'
+            ? this.innerHalf
+            : car.lane === 'hw_outer'
+              ? this.hwOuterHalf
+              : this.hwInnerHalf;
+      const cw = car.lane === 'outer' || car.lane === 'hw_outer';
 
       const targetSpeed = allStoppedBySign ? 0 : car.speed;
 

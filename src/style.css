@@ -2405,3 +2405,108 @@ body,
   font-weight: 700;
   color: #fff;
 }
+
+.ko-sub-danger {
+  color: #dc2626;
+}
+
+/* Start-Screen Admin Button & Modal */
+.start-card {
+  position: relative;
+}
+
+.admin-open-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 2px solid #cbd5e1;
+  background: #f8fafc;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.admin-open-btn:hover {
+  background: #fee2e2;
+  border-color: #ef4444;
+  color: #b91c1c;
+  transform: translateY(-1px);
+}
+
+.admin-card {
+  max-width: 440px;
+}
+
+.admin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.admin-check-row input {
+  width: 17px;
+  height: 17px;
+  accent-color: #dc2626;
+}
+
+.admin-status {
+  min-height: 20px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.admin-status.ok {
+  color: #16a34a;
+}
+
+.admin-status.err {
+  color: #dc2626;
+}
+
+.admin-submit-btn {
+  width: 100%;
+  padding: 11px 16px;
+  font-size: 15px;
+}
+
+/* Interactive Tappable Gadget Chips (Works on both iPhone & PC!) */
+.equip-chip.clickable {
+  pointer-events: auto;
+  cursor: pointer;
+  border-color: #fde047;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.equip-chip.clickable:active {
+  transform: scale(0.93);
+  filter: brightness(1.1);
+}
+
+@media (max-width: 960px), (pointer: coarse) {
+  .equipped-bar {
+    display: flex !important;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-width: min(210px, 52vw);
+  }
+  .equip-chip {
+    font-size: 10px;
+    padding: 3px 7px;
+  }
+}

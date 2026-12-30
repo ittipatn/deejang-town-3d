@@ -26,6 +26,8 @@ interface PlayerRoomState {
   reputation: number;
   wanted: boolean;
   hp: number;
+  drivingCar: boolean;
+  carColor: number;
 }
 
 interface SharedBossState {
@@ -88,6 +90,7 @@ export function multiplayerWsPlugin(): Plugin {
     configureServer(server: ViteDevServer) {
       if (!server.httpServer) return;
 
+      const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '1112D';
       const wss = new WebSocketServer({ noServer: true });
       const clients = new Map<string, ClientConn>();
       const roomBosses = new Map<string, SharedBossState>();
@@ -103,7 +106,7 @@ export function multiplayerWsPlugin(): Plugin {
           list = [];
           roomPowerUps.set(room, list);
         }
-        while (list.length < 5) {
+        while (list.length < 3) {
           const free = POWERUP_SPOTS.filter(([sx, sz]) => !list!.some((p) => Math.hypot(p.x - sx, p.z - sz) < 5));
           const pick = (free.length > 0 ? free : POWERUP_SPOTS)[Math.floor(Math.random() * (free.length > 0 ? free.length : POWERUP_SPOTS.length))];
           list.push({
@@ -115,6 +118,58 @@ export function multiplayerWsPlugin(): Plugin {
         }
         return list;
       };
+
+      const resetRoomState = (roomCode: string, wipePlayers: boolean) => {
+        const room = roomCode.trim().toUpperCase().slice(0, 12) || 'TOWN1';
+        roomBosses.delete(room);
+        roomNextBossLevel.set(room, 1);
+        roomPowerUps.delete(room);
+        const freshPowerUps = ensureRoomPowerUps(room);
+        const affected = getRoomClients(room);
+        for (const c of affected) {
+          if (wipePlayers) {
+            c.state.points = 50;
+            c.state.reputation = 0;
+            c.state.wanted = false;
+            c.state.hp = 5;
+          }
+        }
+        broadcastToRoom(room, {
+          type: 'room_reset',
+          room,
+          wipePlayers,
+          powerUps: freshPowerUps,
+        });
+        return { room, affectedPlayers: affected.length };
+      };
+
+      server.middlewares.use('/api/admin/reset-room', (req, res, next) => {
+        if (req.method !== 'POST') return next();
+        let body = '';
+        req.on('data', (chunk) => {
+          body += chunk;
+          if (body.length > 8192) req.destroy();
+        });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}') as { room?: string; password?: string; wipePlayers?: boolean };
+            if (String(parsed.password ?? '') !== ADMIN_PASSWORD) {
+              res.statusCode = 403;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: 'รหัสผ่าน Admin ไม่ถูกต้อง!' }));
+              return;
+            }
+            const result = resetRoomState(String(parsed.room ?? 'TOWN1'), Boolean(parsed.wipePlayers));
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ ok: true, ...result }));
+          } catch {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ ok: false, error: 'ข้อมูลคำขอไม่ถูกต้อง' }));
+          }
+        });
+      });
 
       server.httpServer.on('upgrade', (req, socket, head) => {
         if (!req.url || !req.url.startsWith('/ws')) return;
@@ -209,6 +264,8 @@ export function multiplayerWsPlugin(): Plugin {
           reputation: 0,
           wanted: false,
           hp: 5,
+          drivingCar: false,
+          carColor: 0x38bdf8,
         };
 
         const conn: ClientConn = { ws, id, room: 'TOWN1', state: defaultState };
@@ -275,6 +332,8 @@ export function multiplayerWsPlugin(): Plugin {
                 reputation: Number(s.reputation ?? conn.state.reputation),
                 wanted: Boolean(s.wanted),
                 hp: Number(s.hp ?? conn.state.hp),
+                drivingCar: Boolean(s.drivingCar),
+                carColor: Number(s.carColor ?? 0x38bdf8),
               };
               broadcastToRoom(conn.room, { type: 'player_state', player: conn.state }, id);
             } else if (type === 'spawn_room_boss') {
@@ -284,8 +343,16 @@ export function multiplayerWsPlugin(): Plugin {
               roomNextBossLevel.set(conn.room, level);
               const roomPlayers = Math.max(1, getRoomClients(conn.room).length);
               const bossType = BOSS_TYPES[(level - 1) % BOSS_TYPES.length];
-              const maxHp = Math.round((14 + level * 7) * (1 + (roomPlayers - 1) * 0.55));
-              const rewardBase = 320 + level * 140;
+              const maxHp = Math.round((22 + level * 11) * (1 + (roomPlayers - 1) * 0.6));
+              const rewardBase = 190 + level * 80;
+              const bossSpawns: [number, number][] = [
+                [0, -14],
+                [-12, 84],
+                [86, 0],
+                [0, -84],
+                [-84, 4],
+              ];
+              const [bx, bz] = bossSpawns[Math.floor(Math.random() * bossSpawns.length)];
               const boss: SharedBossState = {
                 bossId: `boss_${bossSeq++}`,
                 bossType,
@@ -295,14 +362,14 @@ export function multiplayerWsPlugin(): Plugin {
                 rewardBase,
                 knockedOut: false,
                 hostId: id,
-                x: 0,
+                x: bx,
                 y: 0,
-                z: -14,
+                z: bz,
                 yaw: 0,
                 lifeTimer: 90,
                 attackPhase: 'idle',
-                attackX: 0,
-                attackZ: -14,
+                attackX: bx,
+                attackZ: bz,
                 attackAngle: 0,
                 attackProgress: 0,
                 damageMap: {},
@@ -427,7 +494,7 @@ export function multiplayerWsPlugin(): Plugin {
               sendToClient(targetId, { type: 'got_arrested', byId: id, byName: conn.state.name });
               broadcastToRoom(conn.room, {
                 type: 'room_notice',
-                text: `👮 ${conn.state.name} จับกุมเพื่อนสายป่วนสำเร็จ! (+120 ⭐)`,
+                text: `👮 ${conn.state.name} จับกุมเพื่อนสายป่วนสำเร็จ! (+75 ⭐)`,
               });
             } else if (type === 'claim_powerup') {
               const puId = String(msg.id ?? '');
@@ -446,7 +513,7 @@ export function multiplayerWsPlugin(): Plugin {
               setTimeout(() => {
                 if (getRoomClients(targetRoom).length === 0) return;
                 const cur = roomPowerUps.get(targetRoom);
-                if (!cur || cur.length >= 5) return;
+                if (!cur || cur.length >= 3) return;
                 const free = POWERUP_SPOTS.filter(([sx, sz]) => !cur.some((p) => Math.hypot(p.x - sx, p.z - sz) < 5));
                 const pick = (free.length > 0 ? free : POWERUP_SPOTS)[Math.floor(Math.random() * (free.length > 0 ? free.length : POWERUP_SPOTS.length))];
                 const added: RoomPowerUp = {
@@ -457,7 +524,7 @@ export function multiplayerWsPlugin(): Plugin {
                 };
                 cur.push(added);
                 broadcastToRoom(targetRoom, { type: 'room_powerup_spawned', powerUp: added });
-              }, 9000);
+              }, 18000);
             } else if (type === 'chat') {
               const text = String(msg.text ?? '').trim().slice(0, 60);
               if (!text) return;

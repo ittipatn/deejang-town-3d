@@ -233,7 +233,7 @@
           <h2>หมดแรงชั่วคราว!</h2>
           <p>หัวใจหมด 5 ดวงแล้ว พักหายใจสักครู่แล้วกลับมาลุยต่อได้เลย</p>
           <div id="ko-countdown" class="ko-countdown">10</div>
-          <div class="ko-sub">วินาที (ไม่เสียคะแนนหรือไอเทมใดๆ)</div>
+          <div id="ko-penalty" class="ko-sub ko-sub-danger">💸 เสียแต้มความดีครึ่งหนึ่ง (-50%)</div>
         </div>
       </div>
 
@@ -272,10 +272,10 @@
           </div>
           <div class="gacha-banner">
             <div>
-              <div class="gacha-banner-title">ลุ้นหมวกแฟชั่น & สัตว์เลี้ยงเดินตามมีสกิลช่วยเล่น!</div>
-              <div class="gacha-banner-sub">สุ่มได้ซ้ำคืน +40 ⭐ และ +15% เกจแปลงร่างทันที</div>
+              <div class="gacha-banner-title">ลุ้นหมวกแฟชั่น & สัตว์เลี้ยงเดินตามช่วยตีมอนสเตอร์/บอส!</div>
+              <div class="gacha-banner-sub">สุ่มได้ซ้ำคืน +35 ⭐ และ +8% เกจแปลงร่าง (สัตว์เลี้ยงเริ่ม 1 DMG อัพได้ที่ร้าน)</div>
             </div>
-            <button id="btn-spin-gacha" class="spin-btn">🎰 หมุนกาชา 100 ⭐</button>
+            <button id="btn-spin-gacha" class="spin-btn">🎰 หมุนกาชา 150 ⭐</button>
           </div>
           <div id="gacha-result" class="gacha-result hidden"></div>
           <div id="wardrobe-grid" class="wardrobe-grid"></div>
@@ -302,7 +302,7 @@
         <div class="modal-card help-card">
           <div class="modal-header">
             <div>
-              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.2.0</span></h2>
+              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.4.0</span></h2>
               <p>สำรวจเมือง 3D Open World ทำความดีเก็บแต้ม หรือจะลองป่วนดูก็ได้!</p>
             </div>
             <button id="btn-close-help" class="close-btn">✕</button>
@@ -311,19 +311,18 @@
             <div class="help-section">
               <h3>🌟 มินิเกมทำความดี & อีเวนต์พิเศษ (แต้มบวก +)</h3>
               <ul>
-                <li><b>👹 ปราบมอนสเตอร์ป่า (+95–165 ⭐ & ลุ้นกล่องแรร์!):</b> สไลม์ยักษ์ ก็อบลิน และโกเล็มหินกระจายอยู่ 4 โซนรอบนอก ปราบนับเป็นทำความดี + ลุ้นดรอปกล่องสมบัติปลดล็อกหมวก/สัตว์เลี้ยง/เพชรความดี (บอสก็ดรอปเช่นกัน!)</li>
-                <li><b>🚗 ลูกเล่นสไตล์ GTA Chibi:</b> กด <b>E</b> ใกล้รถบนถนนเพื่อชิงขับซิ่ง (ติดดาวตำรวจ 5 ดาว ★1–★5 รถตำรวจเปิดไซเรนไล่ล่า!), ขับเข้า <b>🎨 อู่ Pay 'n' Spray</b> พ่นสีล้างดาว, กด <b>J</b> เรียกรถฮีโร่, กด <b>Y</b> รับจ๊อบแท็กซี่ (+130 ⭐), กด <b>U</b> ปืนฉีดน้ำ, กด <b>I</b> วางเปลือกกล้วยลื่นรถตำรวจ!</li>
-                <li><b>🎩 อีเวนต์บอส 4 ชนิด (+400 ⭐):</b> ช่วยเพื่อนออนไลน์ปราบบอสจอมโจร งูยักษ์ แมงมุม และหมีพายุหมุน!</li>
-                <li><b>🔥 คอมโบความดี (สูงสุด x3.0):</b> ทำความดีต่อเนื่องไม่ขาดช่วง แต้มคูณสูงสุด 3 เท่า! (ตอนกลางคืนได้โบนัสเพิ่มอีก +20% 🌙)</li>
-                <li><b>🐱 ช่วยลูกแมวหลงทาง (+110 ⭐):</b> กระโดดไปอุ้มลูกแมวที่ติดบนที่สูงแล้วพากลับไปส่งเจ้าของ</li>
-                <li><b>💰 เก็บเงินคืนตำรวจ (+80 ⭐):</b> เก็บกระเป๋าเงินส่งป้อมตำรวจ (หรือกด <b>Q</b> แอบฮุบเอง -60 ⭐)</li>
-                <li><b>🦹‍♂️ วิ่งจับโจร (+150 ⭐) • 👵 พาคนข้ามถนน (+100 ⭐) • 🗑️ เก็บขยะ (+30 ⭐)</b></li>
+                <li><b>👹 ปราบมอนสเตอร์ป่า (+50–95 ⭐ & ลุ้นกล่องแรร์!):</b> สไลม์ยักษ์ ก็อบลิน และโกเล็มหินกระจายอยู่ 4 โซนรอบนอก ปราบนับเป็นทำความดี + ลุ้นดรอปกล่องสมบัติปลดล็อกหมวก/สัตว์เลี้ยง/เพชรความดี (สัตว์เลี้ยงช่วยตีเฉพาะมอนสเตอร์ & บอส เริ่ม 1 DMG อัพได้ที่ร้าน!)</li>
+                <li><b>🚗 ลูกเล่นสไตล์ GTA Chibi:</b> กด <b>E</b> ใกล้รถบนถนนเพื่อชิงขับซิ่ง (ติดดาวตำรวจ ★1–★5 รถตำรวจเปิดไซเรนไล่ล่า!), รถมีสภาพพังได้ แวะ <b>🎨 อู่ Pay 'n' Spray (50 ⭐)</b> ซ่อมรถ 100% + พ่นสีล้างดาว, กด <b>J</b> รถฮีโร่, กด <b>Y</b> แท็กซี่ (+70 ⭐), กด <b>U</b> ปืนฉีดน้ำ, กด <b>I</b> เปลือกกล้วย!</li>
+                <li><b>🎩 อีเวนต์บอส 4 ชนิด (+270 ⭐ ขึ้นไป):</b> ช่วยเพื่อนออนไลน์ปราบบอสจอมโจร งูยักษ์ แมงมุม และหมีพายุหมุน + ลุ้นกล่องสมบัติแรร์!</li>
+                <li><b>🔥 คอมโบความดี (สูงสุด x2.0):</b> ทำความดีต่อเนื่องไม่ขาดช่วง + โบนัสกลางคืน +15% 🌙</li>
+                <li><b>🐱 ช่วยลูกแมวหลงทาง (+65 ⭐) • 👵 พาคนข้ามถนน (+60 ⭐) • 💰 คืนเงินตำรวจ (+45 ⭐) • 🦹‍♂️ จับโจร (+85 ⭐+) • 🗑️ เก็บขยะ (+18 ⭐)</b></li>
               </ul>
             </div>
             <div class="help-section">
-              <h3>😈 การทำไม่ดี (แต้มลบ -)</h3>
+              <h3>😈 การทำไม่ดี & กติกาหัวใจ 5 ดวง</h3>
               <ul>
-                <li><b>👊 ต่อยชาวบ้านธรรมดา (-40 ⭐):</b> คุณสามารถต่อยชาวบ้านที่เดินเล่นได้ทุกคน แต่คะแนนจะลดทันที และถ้าก่อกวนติดกัน คุณตำรวจจะเป่านกหวีดวิ่งไล่จับ!</li>
+                <li><b>❤️ พลังชีวิต 5 ดวง:</b> ถ้าหัวใจหมดจะพักฟื้น 10 วินาที และ <b>ถูกหักแต้มความดีครึ่งหนึ่ง (-50%)</b> (PvP ต่อยเพื่อนลดเฉพาะหัวใจ • ตำรวจจับได้ลด -2 ❤️)</li>
+                <li><b>👊 ต่อยชาวบ้านธรรมดา (-40 ⭐):</b> ทำซ้ำจะติดดาวตำรวจไล่ล่าสูงสุด 5 ดาว!</li>
               </ul>
             </div>
             <div class="help-section">
@@ -344,7 +343,8 @@
       <!-- Title / Start Overlay -->
       <div id="start-screen" class="start-screen">
         <div class="start-card">
-          <div class="start-badge">3D SD OPEN WORLD • v1.2.0</div>
+          <button id="btn-open-admin" class="admin-open-btn" title="ผู้ดูแลระบบรีเซ็ทห้อง">🔑 Admin</button>
+          <div class="start-badge">3D SD OPEN WORLD • v1.4.0</div>
           <h1 class="start-title">ดีจังทาวน์ <span>DeeJang Town</span></h1>
           <p class="start-subtitle">
             ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก!<br />
@@ -370,8 +370,37 @@
           <button id="btn-start-game" class="start-btn">▶ เข้าเมืองดีจังทาวน์!</button>
         </div>
       </div>
+      <!-- Admin Room Reset Modal (accessible from Start Screen) -->
+      <div id="admin-modal" class="modal-backdrop hidden">
+        <div class="modal-card admin-card">
+          <div class="modal-header">
+            <div>
+              <h2>🔑 Admin — รีเซ็ทห้อง Multiplayer</h2>
+              <p>กรอกรหัสผ่านผู้ดูแลระบบเพื่อรีเซ็ทบอส ไอเทม หรือเริ่มห้องใหม่</p>
+            </div>
+            <button id="btn-close-admin" class="close-btn">✕</button>
+          </div>
+          <div class="admin-form">
+            <label class="mp-field">
+              <span>รหัสห้องที่ต้องการรีเซ็ท</span>
+              <input id="admin-room-input" type="text" maxlength="12" value="TOWN1" placeholder="TOWN1" />
+            </label>
+            <label class="mp-field">
+              <span>รหัสผ่าน Admin</span>
+              <input id="admin-pass-input" type="password" maxlength="32" placeholder="กรอกรหัสผ่าน Admin..." />
+            </label>
+            <label class="admin-check-row">
+              <input id="admin-wipe-check" type="checkbox" checked />
+              <span>ล้างแต้ม/ของเซฟของผู้เล่นในห้องนี้ด้วย (Full Wipe เริ่มใหม่หมด)</span>
+            </label>
+            <div id="admin-status" class="admin-status"></div>
+            <button id="btn-admin-reset" class="danger-btn admin-submit-btn">🔄 ยืนยันรีเซ็ทห้องใหม่</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Subtle Always-Visible Game Version Tag -->
-      <div class="game-version-tag">v1.2.0</div>
+      <div class="game-version-tag">v1.4.0</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

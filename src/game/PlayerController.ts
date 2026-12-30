@@ -46,10 +46,10 @@ export class PlayerController {
   private regenTimer = 0;
 
   // 5-Form Hero Transformation System!
-  feverGauge = 60;
+  feverGauge = 0;
   activeForm: HeroFormId | null = null;
   formTimer = 0;
-  formMaxDuration = 15;
+  formMaxDuration = 11;
 
   // Temporary Map Power-Up Buffs!
   speedBuffTimer = 0;
@@ -171,7 +171,6 @@ export class PlayerController {
 
   applyPowerUp(type: PowerUpType, save: SaveManager, audio: AudioManager, particles: ParticleSystem): void {
     const def = POWER_UP_DEFS[type];
-    this.healHearts(1);
     if (type === 'speed') {
       this.speedBuffTimer = def.duration;
       this.stamina = 100;
@@ -182,8 +181,8 @@ export class PlayerController {
     } else if (type === 'magnet') {
       this.magnetBuffTimer = def.duration;
     } else if (type === 'fever') {
-      this.feverGauge = 100;
-      this.addFever(10, save);
+      this.feverGauge = Math.min(100, this.feverGauge + 55);
+      this.addFever(5, save);
     }
     this.triggerCheer();
     audio.playGoodDeed(4);
@@ -243,8 +242,8 @@ export class PlayerController {
   addFever(baseAmount: number, save: SaveManager): void {
     if (this.activeForm || this.koTimer > 0) return;
     const feverLv = save.getSkillLevel('fever');
-    const catParkBonus = save.data.townLevel >= 4 ? 1.2 : 1.0;
-    const gain = baseAmount * 1.15 * (1 + feverLv * 0.12) * catParkBonus;
+    const catParkBonus = save.data.townLevel >= 4 ? 1.12 : 1.0;
+    const gain = baseAmount * 0.55 * (1 + feverLv * 0.08) * catParkBonus;
     this.feverGauge = Math.min(100, this.feverGauge + gain);
   }
 
@@ -254,10 +253,10 @@ export class PlayerController {
 
     this.feverGauge = 0;
     this.activeForm = formId;
-    this.formMaxDuration = 16 + save.getSkillLevel('fever') * 1.5;
+    this.formMaxDuration = 11 + save.getSkillLevel('fever') * 1.0;
     this.formTimer = this.formMaxDuration;
     this.stamina = 100;
-    this.healHearts(2);
+    this.healHearts(1);
     this.dizzyTimer = 0;
     this.rig.setDizzy(false);
     this.rig.setMood('cheer');
@@ -502,7 +501,7 @@ export class PlayerController {
   triggerSmokeBomb(save: SaveManager, audio: AudioManager, particles: ParticleSystem): boolean {
     if (!save.hasBlackMarketItem('smoke_bomb')) return false;
     if (this.smokeBombCooldown > 0) return false;
-    this.smokeBombCooldown = 20.0;
+    this.smokeBombCooldown = 25.0;
     audio.playDash();
     for (let i = 0; i < 10; i++) {
       particles.spawnDust(
@@ -518,8 +517,8 @@ export class PlayerController {
   triggerStopSign(save: SaveManager, audio: AudioManager): boolean {
     if (!save.hasItem('stop_sign')) return false;
     if (this.stopSignCooldown > 0) return false;
-    this.stopSignActiveTimer = 7.0;
-    this.stopSignCooldown = 10.0;
+    this.stopSignActiveTimer = 6.0;
+    this.stopSignCooldown = 11.0;
     if (this.rig.stopSignProp) this.rig.stopSignProp.visible = true;
     audio.playStopSign();
     return true;
@@ -584,10 +583,10 @@ export class PlayerController {
 
     if (this.damageInvulnTimer > 0) this.damageInvulnTimer = Math.max(0, this.damageInvulnTimer - dt);
 
-    // Gentle passive heart regeneration (+1 heart every 14s out of combat)
+    // Gentle passive heart regeneration (+1 heart every 28s out of combat)
     if (this.hp < this.maxHp) {
       this.regenTimer += dt;
-      if (this.regenTimer >= 14) {
+      if (this.regenTimer >= 28) {
         this.regenTimer = 0;
         this.hp = Math.min(this.maxHp, this.hp + 1);
         particles.spawnFloatingText(this.position, '+1 ❤️ ฟื้นฟูหัวใจ', 'good');
@@ -647,8 +646,8 @@ export class PlayerController {
     }
 
     const powerSkill = save.getSkillLevel('power');
-    const speedSkillMult = 1 + save.getSkillLevel('speed') * 0.05;
-    const thunderMult = this.thunderBuffTimer > 0 ? 2.5 : 1.0;
+    const speedSkillMult = 1 + save.getSkillLevel('speed') * 0.035;
+    const thunderMult = this.thunderBuffTimer > 0 ? 1.6 : 1.0;
 
     // Dash active check
     const isDashing = this.dashTimer > 0;
@@ -659,11 +658,11 @@ export class PlayerController {
         const forward = new THREE.Vector3(Math.sin(this.facingYaw), 0, Math.cos(this.facingYaw));
         const hitOrigin = this.position.clone().addScaledVector(forward, 1.45);
         hitOrigin.y += 1.0;
-        const formMult = this.activeForm === 'hulk' ? 3 : this.activeForm === 'ninja' ? 2 : 1;
+        const formMult = this.activeForm === 'hulk' ? 1.9 : this.activeForm === 'shadow' ? 1.8 : this.activeForm === 'ninja' ? 1.45 : 1;
         this.onPunchHitFrame?.({
           hitOrigin,
-          radius: this.activeForm === 'hulk' || this.thunderBuffTimer > 0 ? 3.2 : 1.95,
-          damage: Math.round(((hasGloves ? 3 : 2) + powerSkill) * formMult * thunderMult),
+          radius: this.activeForm === 'hulk' || this.thunderBuffTimer > 0 ? 2.75 : 1.85,
+          damage: Math.max(1, Math.round(((hasGloves ? 2 : 1) + powerSkill) * formMult * thunderMult)),
           isHeroGlove: hasGloves,
           comboStep: 2,
           isDash: true,
@@ -688,20 +687,20 @@ export class PlayerController {
         hitOrigin.y += 1.0;
 
         let dmg = (hasGloves ? 2 : 1) + powerSkill;
-        if (this.comboStep === 3) dmg *= 2;
-        if (this.activeForm === 'hulk') dmg = Math.round(dmg * 3);
-        else if (this.activeForm === 'shadow') dmg = Math.round(dmg * 2.8);
-        else if (this.activeForm === 'ninja') dmg = Math.round(dmg * 2);
-        dmg = Math.round(dmg * thunderMult);
+        if (this.comboStep === 3) dmg = Math.round(dmg * 1.65);
+        if (this.activeForm === 'hulk') dmg = Math.round(dmg * 1.9);
+        else if (this.activeForm === 'shadow') dmg = Math.round(dmg * 1.8);
+        else if (this.activeForm === 'ninja') dmg = Math.round(dmg * 1.45);
+        dmg = Math.max(1, Math.round(dmg * thunderMult));
 
         const hitRadius =
           this.activeForm === 'hulk'
-            ? 3.4
+            ? 2.85
             : this.thunderBuffTimer > 0 || this.activeForm === 'shadow'
-              ? 2.8
+              ? 2.45
               : hasGloves
-                ? 2.25
-                : 1.75;
+                ? 2.1
+                : 1.7;
 
         this.onPunchHitFrame?.({
           hitOrigin,
@@ -724,28 +723,29 @@ export class PlayerController {
     const wantsSprint = !riding && input.isSprinting() && (axes.x !== 0 || axes.z !== 0) && (this.stamina > 2 || isSpeedster);
 
     if (wantsSprint && !isSpeedster) {
-      this.stamina = Math.max(0, this.stamina - (hasTurbo ? 16 : 26) * dt);
+      this.stamina = Math.max(0, this.stamina - (hasTurbo ? 20 : 30) * dt);
     } else {
-      this.stamina = Math.min(100, this.stamina + (isSpeedster ? 60 : 25) * dt);
+      this.stamina = Math.min(100, this.stamina + (isSpeedster ? 45 : 18) * dt);
     }
 
     let moveSpeed: number;
     if (riding) {
-      moveSpeed = hasTurbo ? 17.5 : 14.4;
+      // Skateboard is noticeably slower than Cars (20-28), meant for stamina-free cruising & ramp stunts!
+      moveSpeed = hasTurbo ? 11.8 : 10.2;
     } else {
-      const baseWalk = hasTurbo ? 9.6 : 7.6;
-      const baseSprint = hasTurbo ? 15.8 : 11.8;
+      const baseWalk = hasTurbo ? 8.6 : 7.0;
+      const baseSprint = hasTurbo ? 13.4 : 10.8;
       moveSpeed = wantsSprint ? baseSprint : baseWalk;
     }
 
     moveSpeed *= speedSkillMult;
-    if (this.adrenalineTimer > 0) moveSpeed *= 1.28;
-    if (this.speedBuffTimer > 0) moveSpeed *= 1.65;
+    if (this.adrenalineTimer > 0) moveSpeed *= 1.2;
+    if (this.speedBuffTimer > 0) moveSpeed *= 1.4;
     if (this.webSlowTimer > 0) moveSpeed *= 0.42;
-    if (this.activeForm === 'quicksilver') moveSpeed *= 2.05;
-    else if (this.activeForm === 'shadow') moveSpeed *= 1.6;
-    else if (this.activeForm === 'ninja') moveSpeed *= 1.35;
-    else if (this.activeForm === 'gravity') moveSpeed *= 1.2;
+    if (this.activeForm === 'quicksilver') moveSpeed *= 1.6;
+    else if (this.activeForm === 'shadow') moveSpeed *= 1.35;
+    else if (this.activeForm === 'ninja') moveSpeed *= 1.2;
+    else if (this.activeForm === 'gravity') moveSpeed *= 1.12;
 
     if (escortSpeedCap !== undefined) {
       moveSpeed = Math.min(moveSpeed, escortSpeedCap);
@@ -878,21 +878,20 @@ export class PlayerController {
       [0.0, -2.55],
     ];
 
-    const powerBonus = Math.floor(save.getSkillLevel('power') / 2);
+    // All companion pets START at exactly 1 DMG, upgradeable via expensive 'pet_attack' skill!
+    const petDamage = 1 + save.getSkillLevel('pet_attack');
 
     this.activePets.forEach((pet, idx) => {
       if (pet.attackCooldown > 0) pet.attackCooldown -= dt;
       if (pet.lungeTimer > 0) pet.lungeTimer = Math.max(0, pet.lungeTimer - dt);
 
-      // Active Pet Combat Attack when Thief or Boss is nearby!
+      // Active Pet Combat Attack ONLY against Monsters and Bosses (never players, civilians, or thieves)!
       if (enemyTarget && pet.attackCooldown <= 0 && this.position.distanceTo(enemyTarget) < 15.5) {
-        const baseDmg = pet.id === 'mini_dragon' ? 3 : pet.id === 'owl' ? 2 : 2;
-        const dmg = baseDmg + Math.floor(powerBonus * 0.7);
-        pet.attackCooldown = pet.id === 'mini_dragon' ? 2.8 : 2.6;
+        pet.attackCooldown = 3.1;
         pet.lungeTimer = 0.42;
         pet.lungeTarget.copy(enemyTarget);
         particles.spawnHitBurst(enemyTarget.clone().add(new THREE.Vector3(0, 1.3, 0)), pet.id === 'mini_dragon');
-        this.onPetAttack?.(pet.id, enemyTarget.clone(), dmg);
+        this.onPetAttack?.(pet.id, enemyTarget.clone(), petDamage);
       }
 
       const [sideOff, backOff] = slots[idx % slots.length];
