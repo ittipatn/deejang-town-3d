@@ -3,6 +3,7 @@ export class InputManager {
   cameraYaw = 0;
   cameraPitch = 0.42;
   cameraDistance = 12.5;
+  manualLookTimer = 0;
 
   private isDragging = false;
   private dragMoved = false;
@@ -151,6 +152,7 @@ export class InputManager {
 
       if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 6) {
         this.dragMoved = true;
+        this.manualLookTimer = 1.6;
       }
 
       this.cameraYaw -= dx * 0.0055;
@@ -272,6 +274,7 @@ export class InputManager {
             this.touchCamLastY = t.clientY;
             this.cameraYaw -= dx * 0.007;
             this.cameraPitch = Math.max(0.18, Math.min(1.05, this.cameraPitch + dy * 0.005));
+            this.manualLookTimer = 1.6;
           }
         }
       },
@@ -333,6 +336,7 @@ export class InputManager {
     this.gpMoveZ = ly;
     this.cameraYaw -= rx * 2.4 * dt;
     this.cameraPitch = Math.max(0.18, Math.min(1.05, this.cameraPitch + ry * 1.6 * dt));
+    if (rx !== 0 || ry !== 0) this.manualLookTimer = 1.6;
     this.gpSprint = Boolean(gp.buttons[6]?.pressed || gp.buttons[10]?.pressed);
 
     const pressed = gp.buttons.map((b) => Boolean(b?.pressed));
@@ -369,6 +373,10 @@ export class InputManager {
 
   isSprinting(): boolean {
     return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.gpSprint;
+  }
+
+  isCameraDragging(): boolean {
+    return this.isDragging || this.touchCamId !== null;
   }
 
   isJumpPressed(): boolean {

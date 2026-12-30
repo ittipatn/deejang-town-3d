@@ -3,7 +3,7 @@ import { InputManager } from './InputManager';
 import { AudioManager } from './AudioManager';
 import { SaveManager } from './SaveManager';
 import { buildTownWorld, WorldData } from './WorldBuilder';
-import { PlayerController } from './PlayerController';
+import { lerpAngle, PlayerController } from './PlayerController';
 import { TrafficManager } from './TrafficManager';
 import { NpcManager } from './NpcManager';
 import { MissionManager } from './MissionManager';
@@ -749,6 +749,7 @@ export class GameEngine {
           }
           const stolen = this.traffic.hijackCar(targetCar);
           this.vehicles.enterCar(stolen.pos, stolen.yaw, stolen.color, true, this.player, this.audio);
+          this.input.manualLookTimer = 0;
           this.missions.breakStreak();
           this.save.data.reputation -= 45;
           this.save.save();
@@ -786,6 +787,7 @@ export class GameEngine {
         this.hud.showToast('🏁 ยกเลิกการแข่งลอดห่วง (ห้ามใช้รถยนต์ในการแข่งวิ่ง/สเก็ต!)', 'alert');
       }
       this.vehicles.enterCar(this.player.position, this.player.facingYaw, 0x38bdf8, false, this.player, this.audio);
+      this.input.manualLookTimer = 0;
       this.particles.spawnCelebration(this.player.position);
       this.hud.showToast('🚙 เรียกรถสปอร์ตฮีโร่! (WASD ขับ • Shift ไนโตร • Y แท็กซี่ • ระวังรถพัง!)', 'good');
     };
@@ -1781,6 +1783,40 @@ export class GameEngine {
     }
 
     const isAimingGun = this.equippedGun !== null && !paused;
+    if (this.input.manualLookTimer > 0) {
+      this.input.manualLookTimer = Math.max(0, this.input.manualLookTimer - dt);
+    }
+
+    // Smooth Auto-Follow Camera for Driving AND Gun Aim Mode (yields immediately to manual mouse/touch drag!)
+    if (!paused) {
+      const manualLooking = this.input.isCameraDragging() || this.input.manualLookTimer > 0;
+      if (this.vehicles.isDriving) {
+        if (!manualLooking) {
+          const desiredCamYaw = this.vehicles.carYaw + Math.PI;
+          const followRate = Math.abs(this.vehicles.carSpeed) > 2 ? 5.6 : 3.2;
+          this.input.cameraYaw = lerpAngle(this.input.cameraYaw, desiredCamYaw, Math.min(1, dt * followRate));
+          this.input.cameraPitch = THREE.MathUtils.lerp(this.input.cameraPitch, 0.36, Math.min(1, dt * 2.5));
+        }
+      } else if (isAimingGun) {
+        if (manualLooking) {
+          // When player manually drags camera while holding gun, turn character to aim straight at Crosshair!
+          const aimYaw = this.input.cameraYaw + Math.PI;
+          this.player.facingYaw = lerpAngle(this.player.facingYaw, aimYaw, Math.min(1, dt * 12));
+          this.player.rig.root.rotation.y = this.player.facingYaw;
+        } else {
+          // Auto-rotate camera behind character as they turn/move (except when backpedaling to kite enemies!)
+          const axes = this.input.getMoveAxes();
+          const isBackpedaling = axes.z > 0.35 && Math.abs(axes.x) < 0.4;
+          const hasMoveInput = Math.hypot(axes.x, axes.z) > 0.1;
+          if (hasMoveInput && !isBackpedaling) {
+            const desiredCamYaw = this.player.facingYaw + Math.PI;
+            this.input.cameraYaw = lerpAngle(this.input.cameraYaw, desiredCamYaw, Math.min(1, dt * 4.2));
+            this.input.cameraPitch = THREE.MathUtils.lerp(this.input.cameraPitch, 0.34, Math.min(1, dt * 2.5));
+          }
+        }
+      }
+    }
+
     const desiredTarget = this.player.position.clone().add(new THREE.Vector3(0, isAimingGun ? 2.05 : 1.85, 0));
     if (isAimingGun) {
       // Shift camera gently over right shoulder so character head never blocks Crosshair!
