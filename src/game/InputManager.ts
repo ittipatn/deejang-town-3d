@@ -39,6 +39,7 @@ export class InputManager {
   onStartTaxi?: () => void;
   onFireWaterBlaster?: () => void;
   onDropBanana?: () => void;
+  onUseHealPotion?: () => void;
   onSelectForm?: (index: 0 | 1 | 2 | 3 | 4) => void;
   onActivateForm?: () => void;
   onToggleGacha?: () => void;
@@ -105,6 +106,7 @@ export class InputManager {
         if (code === 'KeyY') this.onStartTaxi?.();
         if (code === 'KeyU') this.onFireWaterBlaster?.();
         if (code === 'KeyI') this.onDropBanana?.();
+        if (code === 'KeyK') this.onUseHealPotion?.();
         if (code === 'KeyV') this.onActivateForm?.();
         if (code === 'Digit1') this.onSelectForm?.(0);
         if (code === 'Digit2') this.onSelectForm?.(1);

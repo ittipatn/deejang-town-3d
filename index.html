@@ -226,7 +226,7 @@
         <div id="busted-sub" class="busted-sub">🚔 โดนคุณตำรวจรวบ! หัวใจลด -2 ❤️</div>
       </div>
 
-      <!-- Gun Aim Mode Crosshair Reticle + Auto-Lock Badge -->
+      <!-- Gun Aim Mode Crosshair Reticle + Auto-Lock Badge + Live Ammo -->
       <div id="gun-crosshair" class="gun-crosshair hidden">
         <div class="xhair-ring">
           <span class="xhair-tick t"></span>
@@ -235,6 +235,7 @@
           <span class="xhair-tick r"></span>
           <span class="xhair-dot"></span>
         </div>
+        <div id="crosshair-ammo" class="crosshair-ammo hidden">🔫 30 นัด</div>
         <div id="crosshair-target-label" class="crosshair-target-label hidden">🎯 ล็อกเป้า</div>
       </div>
 
@@ -314,7 +315,7 @@
         <div class="modal-card help-card">
           <div class="modal-header">
             <div>
-              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.6.0</span></h2>
+              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.8.0</span></h2>
               <p>สำรวจเมือง 3D Open World ทำความดีเก็บแต้ม หรือจะลองป่วนดูก็ได้!</p>
             </div>
             <button id="btn-close-help" class="close-btn">✕</button>
@@ -341,7 +342,7 @@
             <div class="help-section">
               <h3>❤️ หัวใจ 5 ดวง, สัตว์เลี้ยง &amp; แปลงร่างฮีโร่</h3>
               <ul>
-                <li><b>❤️ กติกาหัวใจ:</b> ตาย (0/5 ❤️) จะพักฟื้น 10 วิ และ <b>ถูกหักแต้มความดีครึ่งหนึ่ง (-50%)</b> • ตำรวจจับได้ลด -2 ❤️ • ต่อยกับเพื่อน (PvP) ลดเฉพาะหัวใจ ไม่เสียแต้ม</li>
+                <li><b>❤️ กติกาหัวใจ (5–8 ดวง):</b> ตาย (0 ❤️) จะพักฟื้น 10 วิ และ <b>ถูกหักแต้มความดีครึ่งหนึ่ง (-50%)</b> • กด <b>K</b> กินขนมฟื้นหัวใจ (+2 ❤️) หรืออัพสกิล <b>💖 กายาเหล็ก</b> เพิ่มหัวใจสูงสุดเป็น 8 ดวงได้! (PvP ต่อยเพื่อนลดเฉพาะหัวใจ • ตำรวจจับได้ลด -2 ❤️)</li>
                 <li><b>🐾 สัตว์เลี้ยงคู่ใจ (สูงสุด 3 ตัว):</b> ช่วยโจมตี <b>เฉพาะมอนสเตอร์และบอส</b> เริ่มต้น <b>1 DMG</b> (อัพดาเมจได้ที่แท็บสกิลในร้าน [B])</li>
                 <li><b>⚡ แปลงร่าง 5 สาย:</b> ทำความดีเก็บเกจเต็ม 100% กด <b>1–5</b> เลือกร่าง แล้วกด <b>V</b> แปลงร่าง (สายพลัง / ความเร็ว / ดูดทรัพย์ / นินจา / เงาตลาดมืด)</li>
               </ul>
@@ -350,7 +351,7 @@
               <h3>🎮 ปุ่มควบคุม (PC &amp; มือถือ/iPhone)</h3>
               <p>
                 <b>WASD / ลูกศร</b> เดินหรือขับรถ • <b>Shift</b> วิ่งเร็ว/ไนโตร • <b>Space</b> กระโดด/บีบแตร • <b>คลิกซ้าย / F</b> ต่อยคอมโบ • <b>C</b> พุ่งสกัด • <b>E</b> โต้ตอบ/ชิงรถ/ลงรถ • <b>Q</b> ฮุบเงิน<br />
-                <b>B</b> ร้านค้า • <b>G</b> กาชา • <b>H</b> ถ้วยรางวัล • <b>T</b> สเก็ต • <b>J</b> รถฮีโร่ • <b>Y</b> แท็กซี่ • <b>U</b> ปืนฉีดน้ำ • <b>I</b> เปลือกกล้วย • <b>R</b> ป้ายหยุดรถ • <b>X</b> ระเบิดควัน • <b>Z</b> ทักทาย • <b>ลากเมาส์</b> หมุนกล้อง<br />
+                <b>B</b> ร้านค้า • <b>G</b> กาชา • <b>H</b> ถ้วยรางวัล • <b>K</b> กินขนมฟื้นหัวใจ • <b>T</b> สเก็ต • <b>J</b> รถฮีโร่ • <b>Y</b> แท็กซี่ • <b>U</b> เล็งปืน • <b>I</b> เปลือกกล้วย • <b>R</b> ป้ายหยุดรถ • <b>X</b> ระเบิดควัน • <b>Z</b> ทักทาย • <b>ลากเมาส์</b> หมุนกล้อง<br />
                 <b>📱 มือถือ/iPhone:</b> ใช้จอยซ้าย + ปุ่มขวา + <b>แตะชิปอุปกรณ์บนหน้าจอ</b> เพื่อกดใช้งานรถ/ปืนน้ำ/เปลือกกล้วยได้ทันที!
               </p>
             </div>
@@ -369,7 +370,7 @@
       <div id="start-screen" class="start-screen">
         <div class="start-card">
           <button id="btn-open-admin" class="admin-open-btn" title="ผู้ดูแลระบบรีเซ็ทห้อง">🔑 Admin</button>
-          <div class="start-badge">3D SD OPEN WORLD • v1.6.0</div>
+          <div class="start-badge">3D SD OPEN WORLD • v1.8.0</div>
           <h1 class="start-title">ดีจังทาวน์ <span>DeeJang Town</span></h1>
           <p class="start-subtitle">
             ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก! เก็บเงินคืนตำรวจ • ปราบมอนสเตอร์/บอส • ซิ่งรถสไตล์ GTA
@@ -459,7 +460,7 @@
       </div>
 
       <!-- Subtle Always-Visible Game Version Tag -->
-      <div class="game-version-tag">v1.6.0</div>
+      <div class="game-version-tag">v1.8.0</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

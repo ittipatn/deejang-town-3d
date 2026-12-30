@@ -10,13 +10,22 @@ export type ShopItemId =
   | 'hero_cape'
   | 'hero_car'
   | 'water_blaster'
-  | 'star_blaster';
+  | 'star_blaster'
+  | 'heal_potion';
 
 export type BlackMarketItemId = 'smoke_bomb' | 'sneaky_boots' | 'shadow_form' | 'banana_trap';
 
+export type ConsumableId = 'water_blaster' | 'star_blaster' | 'stop_sign' | 'smoke_bomb' | 'banana_trap' | 'heal_potion';
+
+export interface ConsumablePackDef {
+  packAmount: number;
+  maxStack: number;
+  unit: string;
+}
+
 export type HeroFormId = 'hulk' | 'quicksilver' | 'gravity' | 'ninja' | 'shadow';
 
-export type SkillUpgradeId = 'power' | 'speed' | 'fever' | 'fortune' | 'pet_attack';
+export type SkillUpgradeId = 'power' | 'speed' | 'fever' | 'fortune' | 'pet_attack' | 'max_hearts';
 
 export type HatId =
   | 'none'
@@ -112,6 +121,7 @@ export interface ShopItemDef {
   name: string;
   price: number;
   description: string;
+  consumable?: ConsumablePackDef;
 }
 
 export interface BlackMarketItemDef {
@@ -120,6 +130,7 @@ export interface BlackMarketItemDef {
   name: string;
   price: number;
   description: string;
+  consumable?: ConsumablePackDef;
 }
 
 export interface HeroFormDef {
@@ -251,6 +262,7 @@ export interface SaveData {
   reputation: number;
   ownedItems: ShopItemId[];
   ownedBlackMarketItems: BlackMarketItemId[];
+  consumables: Record<ConsumableId, number>;
   skillLevels: Record<SkillUpgradeId, number>;
   townLevel: number; // 1..5
   bossLevel: number; // 1..∞

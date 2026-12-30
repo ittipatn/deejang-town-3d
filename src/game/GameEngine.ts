@@ -33,6 +33,7 @@ import { AchievementModal } from '../ui/AchievementModal';
 import {
   BlackMarketItemId,
   CharacterAppearance,
+  ConsumableId,
   GachaEntry,
   GenderId,
   HairStyleId,
@@ -441,6 +442,7 @@ export class GameEngine {
       else if (action === 'star_blaster') this.toggleGunMode('star');
       else if (action === 'smoke_bomb') this.input.onUseSmokeBomb?.();
       else if (action === 'banana_trap') this.input.onDropBanana?.();
+      else if (action === 'heal_potion') this.input.onUseHealPotion?.();
     };
 
     this.bindGameplayCallbacks();
@@ -544,7 +546,7 @@ export class GameEngine {
     const hasStar = this.save.hasItem('star_blaster');
     const hasWater = this.save.hasItem('water_blaster');
     if (!hasStar && !hasWater) {
-      this.hud.showToast('🔫 ยังไม่มีปืน! ซื้อ "ปืนฉีดน้ำ (480⭐)" หรือ "ปืนสตาร์บลาสเตอร์ (580⭐)" ที่ร้าน [B]', 'alert');
+      this.hud.showToast('🔫 กระสุนปืนหมดแล้ว! ซื้อเติมปืนฉีดน้ำ (120⭐) หรือสตาร์บลาสเตอร์ (220⭐) ที่ร้าน [B]', 'alert');
       return;
     }
 
@@ -631,6 +633,13 @@ export class GameEngine {
 
   private fireEquippedGun(): void {
     if (!this.equippedGun || this.player.isKnockedOut()) return;
+    const gunId: ConsumableId = this.equippedGun === 'star' ? 'star_blaster' : 'water_blaster';
+    if (this.save.getCharges(gunId) <= 0) {
+      this.equippedGun = null;
+      this.player.rig.setHeldGun?.(null);
+      this.hud.showToast('🔫 กระสุนหมดแล้ว! แวะซื้อเติมได้ที่ร้าน Hero Shop [B]', 'alert');
+      return;
+    }
     this.computeCrosshairAim();
     // Face aim direction cleanly on foot when firing!
     if (!this.vehicles.isDriving) {
@@ -649,8 +658,16 @@ export class GameEngine {
         this.particles
       )
     ) {
+      this.save.consumeCharge(gunId);
       this.hud.triggerCrosshairRecoil();
       this.shakeIntensity = Math.max(this.shakeIntensity, this.equippedGun === 'star' ? 0.14 : 0.08);
+      const remaining = this.save.getCharges(gunId);
+      if (remaining <= 0) {
+        const label = this.equippedGun === 'star' ? '🌟 พลังงานสตาร์บลาสเตอร์' : '🔫 น้ำในปืนฉีดน้ำ';
+        this.equippedGun = null;
+        this.player.rig.setHeldGun?.(null);
+        this.hud.showToast(`${label}หมดแล้ว! ซื้อเติมได้ที่ร้าน Hero Shop [B]`, 'alert');
+      }
     }
   }
 
@@ -794,10 +811,29 @@ export class GameEngine {
     this.input.onDropBanana = () => {
       this.audio.unlock();
       if (!this.save.hasBlackMarketItem('banana_trap')) {
-        this.hud.showToast('🍌 ยังไม่มีกับดักเปลือกกล้วย! ซื้อได้ที่แท็บ "🕶️ ตลาดมืด" ในร้าน [B] (300 ⭐)', 'alert');
+        this.hud.showToast('🍌 เปลือกกล้วยหมดแล้ว! ซื้อเติมได้ที่แท็บ "🕶️ ตลาดมืด" ในร้าน [B] (85 ⭐)', 'alert');
         return;
       }
-      this.gadgets.dropBananaPeel(this.player.position, this.audio, this.particles);
+      if (this.gadgets.dropBananaPeel(this.player.position, this.audio, this.particles)) {
+        this.save.consumeCharge('banana_trap');
+        const left = this.save.getCharges('banana_trap');
+        if (left === 0) {
+          this.hud.showToast('🍌 เปลือกกล้วยหมดแล้ว! ซื้อเติมใหม่ได้ที่ตลาดมืด [B]', 'alert');
+        }
+      }
+    };
+
+    this.input.onUseHealPotion = () => {
+      this.audio.unlock();
+      const res = this.player.useHealPotion(this.save, this.audio, this.particles);
+      if (res === 'healed') {
+        const left = this.save.getCharges('heal_potion');
+        this.hud.showToast(`🍰 กินขนมฟื้นหัวใจ +2 ❤️! (${this.player.hp}/${this.player.maxHp} ❤️ • เหลือ ${left} ชิ้น)`, 'good');
+      } else if (res === 'full') {
+        this.hud.showToast('💖 หัวใจเต็มอยู่แล้ว! เก็บขนมไว้กินตอนบาดเจ็บนะ', 'normal');
+      } else if (res === 'empty') {
+        this.hud.showToast('🍰 ไม่มีขนมฟื้นหัวใจ! ซื้อได้ที่ร้าน Hero Shop [B] (110 ⭐ ได้ 3 ชิ้น)', 'alert');
+      }
     };
 
     this.input.onWave = () => {
@@ -831,25 +867,29 @@ export class GameEngine {
     this.input.onUseStopSign = () => {
       this.audio.unlock();
       if (!this.save.hasItem('stop_sign')) {
-        this.hud.showToast('🛑 ยังไม่มีป้ายหยุดรถ! ซื้อได้ที่ร้าน Hero Shop [B]', 'alert');
+        this.hud.showToast('🛑 ป้ายหยุดรถหมดแล้ว! ซื้อเติมได้ที่ร้าน Hero Shop [B] (95 ⭐)', 'alert');
         return;
       }
       if (this.player.triggerStopSign(this.save, this.audio)) {
-        this.particles.spawnFloatingText(this.player.position, '🛑 หยุดรถทั้งเมือง!', 'good');
-        this.hud.showToast('🛑 ชูป้ายหยุดรถวิเศษ! รถทุกคันหยุดรอ 6 วินาที', 'good');
+        const left = this.save.getCharges('stop_sign');
+        this.particles.spawnFloatingText(this.player.position, `🛑 หยุดรถทั้งเมือง! (เหลือ ${left})`, 'good');
+        this.hud.showToast(`🛑 ชูป้ายหยุดรถวิเศษ! รถหยุด 6 วินาที (เหลือ ${left} ครั้ง)`, 'good');
       }
     };
 
     this.input.onUseSmokeBomb = () => {
       this.audio.unlock();
       if (!this.save.hasBlackMarketItem('smoke_bomb')) {
-        this.hud.showToast('💨 ยังไม่มีระเบิดควัน! ซื้อได้ที่แท็บ "🕶️ ตลาดมืด" ในร้าน [B]', 'alert');
+        this.hud.showToast('💨 ระเบิดควันหมดแล้ว! ซื้อเติมได้ที่แท็บ "🕶️ ตลาดมืด" ในร้าน [B] (110 ⭐)', 'alert');
         return;
       }
       if (this.player.triggerSmokeBomb(this.save, this.audio, this.particles)) {
+        const left = this.save.getCharges('smoke_bomb');
         const cleared = this.npcs.clearWanted();
         this.hud.showToast(
-          cleared ? '💨 ปาระเบิดควันหนีตำรวจสำเร็จ! เงินร้อนปลอดภัยแล้ว!' : '💨 ปาระเบิดควันเท่ๆ!',
+          cleared
+            ? `💨 ปาระเบิดควันหนีตำรวจสำเร็จ! (เหลือ ${left} ลูก)`
+            : `💨 ปาระเบิดควันเท่ๆ! (เหลือ ${left} ลูก)`,
           'good'
         );
       }
@@ -1000,7 +1040,7 @@ export class GameEngine {
     };
 
     this.player.onRevived = () => {
-      this.hud.showToast('💖 ฟื้นพลังเต็ม 5 หัวใจแล้ว! ออกลุยต่อได้เลย!', 'good');
+      this.hud.showToast(`💖 ฟื้นพลังเต็ม ${this.player.maxHp} หัวใจแล้ว! ออกลุยต่อได้เลย!`, 'good');
     };
 
     this.npcs.onPoliceCaughtPlayer = (pos, forTheft) => {
@@ -1359,20 +1399,35 @@ export class GameEngine {
 
   private purchaseItem(id: ShopItemId): void {
     const def = getShopItem(id);
-    if (!def || this.save.hasItem(id)) return;
+    if (!def) return;
     const price = Math.round(def.price * this.save.getHeroShopPriceMultiplier());
+
+    if (def.consumable) {
+      const cid = id as ConsumableId;
+      if (this.save.getCharges(cid) >= def.consumable.maxStack) return;
+      if (!this.save.spendPoints(price)) return;
+      const added = this.save.addCharges(cid, def.consumable.packAmount, def.consumable.maxStack);
+      const total = this.save.getCharges(cid);
+      if (id === 'star_blaster') {
+        this.equippedGun = 'star';
+        this.player.rig.setHeldGun?.('star');
+      } else if (id === 'water_blaster' && !this.equippedGun) {
+        this.equippedGun = 'water';
+        this.player.rig.setHeldGun?.('water');
+      }
+      this.audio.playBuy();
+      this.particles.spawnCelebration(this.player.position);
+      this.onScoreUpdated();
+      this.hud.showToast(`🎉 ซื้อเติม "${def.name}" +${added} ${def.consumable.unit} (รวม ${total} ${def.consumable.unit})!`, 'good');
+      return;
+    }
+
+    if (this.save.hasItem(id)) return;
     if (!this.save.spendPoints(price)) return;
 
     this.save.unlockItem(id);
     this.player.syncEquipment(this.save);
     if (id === 'skateboard') this.player.toggleSkateboard(this.save, this.audio);
-    if (id === 'star_blaster') {
-      this.equippedGun = 'star';
-      this.player.rig.setHeldGun?.('star');
-    } else if (id === 'water_blaster' && !this.equippedGun) {
-      this.equippedGun = 'water';
-      this.player.rig.setHeldGun?.('water');
-    }
     this.player.triggerCheer();
     this.audio.playBuy();
     this.particles.spawnCelebration(this.player.position);
@@ -1382,15 +1437,33 @@ export class GameEngine {
       this.player.stopSignActiveTimer,
       this.player.stopSignCooldown,
       this.player.onSkateboard,
-      this.player.smokeBombCooldown
+      this.player.smokeBombCooldown,
+      undefined,
+      this.vehicles.heroCarRepairCooldown,
+      this.equippedGun
     );
     this.hud.showToast(`🎉 ซื้อ "${def.name}" สำเร็จ! สวมใส่ให้ทันที!`, 'good');
   }
 
   private purchaseBlackMarketItem(id: BlackMarketItemId): void {
     const def = getBlackMarketItem(id);
-    if (!def || this.save.hasBlackMarketItem(id)) return;
+    if (!def) return;
     const price = Math.round(def.price * this.save.getBlackMarketPriceMultiplier());
+
+    if (def.consumable) {
+      const cid = id as ConsumableId;
+      if (this.save.getCharges(cid) >= def.consumable.maxStack) return;
+      if (!this.save.spendPoints(price)) return;
+      const added = this.save.addCharges(cid, def.consumable.packAmount, def.consumable.maxStack);
+      const total = this.save.getCharges(cid);
+      this.audio.playBuy();
+      this.particles.spawnCelebration(this.player.position);
+      this.onScoreUpdated();
+      this.hud.showToast(`🕶️ ซื้อเติม "${def.name}" +${added} ${def.consumable.unit} (รวม ${total} ${def.consumable.unit})!`, 'good');
+      return;
+    }
+
+    if (this.save.hasBlackMarketItem(id)) return;
     if (!this.save.spendPoints(price)) return;
 
     this.save.unlockBlackMarketItem(id);
@@ -1405,7 +1478,10 @@ export class GameEngine {
       this.player.stopSignActiveTimer,
       this.player.stopSignCooldown,
       this.player.onSkateboard,
-      this.player.smokeBombCooldown
+      this.player.smokeBombCooldown,
+      undefined,
+      this.vehicles.heroCarRepairCooldown,
+      this.equippedGun
     );
     this.hud.showToast(`🕶️ ซื้อของตลาดมืด "${def.name}" สำเร็จ!`, 'good');
   }
@@ -1419,6 +1495,9 @@ export class GameEngine {
     if (!this.save.spendPoints(price)) return;
 
     this.save.upgradeSkill(id);
+    if (id === 'max_hearts') {
+      this.player.syncEquipment(this.save);
+    }
     this.audio.playBuy();
     this.particles.spawnCelebration(this.player.position);
     this.onScoreUpdated();
@@ -1726,7 +1805,12 @@ export class GameEngine {
 
     this.camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 14));
     this.camera.lookAt(this.camLookTarget);
-    this.hud.updateCrosshair(isAimingGun, this.lockedTargetLabel);
+    const gunAmmoText = this.equippedGun
+      ? this.equippedGun === 'star'
+        ? `🌟 ${this.save.getCharges('star_blaster')} นัด`
+        : `🔫 ${this.save.getCharges('water_blaster')} นัด`
+      : undefined;
+    this.hud.updateCrosshair(isAimingGun, this.lockedTargetLabel, gunAmmoText);
 
     this.particles.update(dt, this.camera);
 

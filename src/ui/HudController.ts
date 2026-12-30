@@ -50,6 +50,7 @@ export class HudController {
   private bustedTimeout: number | null = null;
   private crosshairEl = document.getElementById('gun-crosshair')!;
   private crosshairLabelEl = document.getElementById('crosshair-target-label')!;
+  private crosshairAmmoEl = document.getElementById('crosshair-ammo')!;
   private touchPunchEl = document.getElementById('touch-punch');
   private recoilTimeout: number | null = null;
   private equippedBarEl = document.getElementById('equipped-bar')!;
@@ -88,7 +89,7 @@ export class HudController {
   private lastPoints = Number.NaN;
   private formButtons = new Map<HeroFormId, HTMLButtonElement>();
   onGadgetClick?: (
-    action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'star_blaster' | 'smoke_bomb' | 'banana_trap'
+    action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'star_blaster' | 'smoke_bomb' | 'banana_trap' | 'heal_potion'
   ) => void;
 
   initHeroForms(onSelect: (id: HeroFormId) => void, onActivate: () => void): void {
@@ -296,7 +297,7 @@ export class HudController {
 
     const bindChipAction = (
       chip: HTMLDivElement,
-      action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'star_blaster' | 'smoke_bomb' | 'banana_trap'
+      action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'star_blaster' | 'smoke_bomb' | 'banana_trap' | 'heal_potion'
     ) => {
       chip.classList.add('clickable');
       chip.addEventListener('click', () => this.onGadgetClick?.(action));
@@ -306,13 +307,18 @@ export class HudController {
       if (!save.hasItem(item.id)) continue;
       const chip = document.createElement('div');
       chip.className = 'equip-chip';
-      if (item.id === 'stop_sign') {
+      if (item.id === 'heal_potion') {
+        const left = save.getCharges('heal_potion');
+        chip.textContent = `🍰 ยาหัวใจ (${left}) [K]`;
+        bindChipAction(chip, 'heal_potion');
+      } else if (item.id === 'stop_sign') {
+        const left = save.getCharges('stop_sign');
         if (stopSignActive > 0) chip.textContent = `🛑 หยุดรถ ${Math.ceil(stopSignActive)}s`;
         else if (stopSignCooldown > 0) {
           chip.classList.add('cooldown');
-          chip.textContent = `🛑 รอ ${Math.ceil(stopSignCooldown)}s`;
+          chip.textContent = `🛑 รอ ${Math.ceil(stopSignCooldown)}s (${left})`;
         } else {
-          chip.textContent = '🛑 ป้ายหยุด [R]';
+          chip.textContent = `🛑 ป้ายหยุด (${left}) [R]`;
         }
         bindChipAction(chip, 'stop_sign');
       } else if (item.id === 'skateboard') {
@@ -327,12 +333,14 @@ export class HudController {
         }
         bindChipAction(chip, 'hero_car');
       } else if (item.id === 'water_blaster') {
+        const left = save.getCharges('water_blaster');
         if (equippedGun === 'water') chip.classList.add('active-gun');
-        chip.textContent = equippedGun === 'water' ? '🎯 เล็งปืนน้ำ [U]' : '🔫 ปืนฉีดน้ำ [U]';
+        chip.textContent = equippedGun === 'water' ? `🎯 ปืนน้ำ (${left})` : `🔫 ปืนน้ำ (${left}) [U]`;
         bindChipAction(chip, 'water_blaster');
       } else if (item.id === 'star_blaster') {
+        const left = save.getCharges('star_blaster');
         if (equippedGun === 'star') chip.classList.add('active-gun');
-        chip.textContent = equippedGun === 'star' ? '🎯 เล็งสตาร์กัน [U]' : '🌟 สตาร์กัน [U]';
+        chip.textContent = equippedGun === 'star' ? `🎯 สตาร์กัน (${left})` : `🌟 สตาร์กัน (${left}) [U]`;
         bindChipAction(chip, 'star_blaster');
       } else {
         chip.textContent = `${item.icon} ${item.name}`;
@@ -341,17 +349,19 @@ export class HudController {
     }
 
     if (save.hasBlackMarketItem('smoke_bomb')) {
+      const left = save.getCharges('smoke_bomb');
       const chip = document.createElement('div');
       chip.className = `equip-chip ${smokeBombCooldown > 0 ? 'cooldown' : ''}`;
       chip.textContent =
-        smokeBombCooldown > 0 ? `💨 ควัน รอ ${Math.ceil(smokeBombCooldown)}s` : '💨 ระเบิดควัน [X]';
+        smokeBombCooldown > 0 ? `💨 รอ ${Math.ceil(smokeBombCooldown)}s (${left})` : `💨 ควัน (${left}) [X]`;
       bindChipAction(chip, 'smoke_bomb');
       this.equippedBarEl.appendChild(chip);
     }
     if (save.hasBlackMarketItem('banana_trap')) {
+      const left = save.getCharges('banana_trap');
       const chip = document.createElement('div');
       chip.className = 'equip-chip';
-      chip.textContent = '🍌 เปลือกกล้วย [I]';
+      chip.textContent = `🍌 กล้วย (${left}) [I]`;
       bindChipAction(chip, 'banana_trap');
       this.equippedBarEl.appendChild(chip);
     }
@@ -384,7 +394,7 @@ export class HudController {
     }
   }
 
-  updateCrosshair(active: boolean, lockedLabel: string | null): void {
+  updateCrosshair(active: boolean, lockedLabel: string | null, ammoText?: string): void {
     this.crosshairEl.classList.toggle('hidden', !active);
     this.crosshairEl.classList.toggle('locked', active && lockedLabel !== null);
     if (active && lockedLabel) {
@@ -392,6 +402,12 @@ export class HudController {
       this.crosshairLabelEl.classList.remove('hidden');
     } else {
       this.crosshairLabelEl.classList.add('hidden');
+    }
+    if (active && ammoText) {
+      this.crosshairAmmoEl.textContent = ammoText;
+      this.crosshairAmmoEl.classList.remove('hidden');
+    } else {
+      this.crosshairAmmoEl.classList.add('hidden');
     }
     if (this.touchPunchEl) {
       this.touchPunchEl.textContent = active ? '🔫' : '🥊';

@@ -2,6 +2,7 @@ import {
   AchievementId,
   BlackMarketItemId,
   CharacterAppearance,
+  ConsumableId,
   HatId,
   HeroFormId,
   PetId,
@@ -9,6 +10,16 @@ import {
   ShopItemId,
   SkillUpgradeId,
 } from './types';
+
+const CONSUMABLE_IDS: ConsumableId[] = ['water_blaster', 'star_blaster', 'stop_sign', 'smoke_bomb', 'banana_trap', 'heal_potion'];
+const MIGRATION_PACKS: Record<ConsumableId, number> = {
+  water_blaster: 30,
+  star_blaster: 40,
+  stop_sign: 5,
+  smoke_bomb: 3,
+  banana_trap: 5,
+  heal_potion: 3,
+};
 
 const SAVE_KEY = 'deejang_town_save_v2';
 const LEGACY_SAVE_KEY = 'deejang_town_save_v1';
@@ -19,12 +30,21 @@ export function createDefaultSave(): SaveData {
     reputation: 0,
     ownedItems: [],
     ownedBlackMarketItems: [],
+    consumables: {
+      water_blaster: 0,
+      star_blaster: 0,
+      stop_sign: 0,
+      smoke_bomb: 0,
+      banana_trap: 0,
+      heal_potion: 0,
+    },
     skillLevels: {
       power: 0,
       speed: 0,
       fever: 0,
       fortune: 0,
       pet_attack: 0,
+      max_hearts: 0,
     },
     townLevel: 1,
     bossLevel: 1,
@@ -78,13 +98,32 @@ export class SaveManager {
         equippedPets = [parsed.equippedPet];
       }
 
+      const ownedItems = Array.isArray(parsed.ownedItems) ? (parsed.ownedItems as ShopItemId[]) : [];
+      const ownedBlackMarketItems = Array.isArray(parsed.ownedBlackMarketItems)
+        ? (parsed.ownedBlackMarketItems as BlackMarketItemId[])
+        : [];
+      const consumables: Record<ConsumableId, number> = {
+        ...def.consumables,
+        ...(parsed.consumables ?? {}),
+      };
+      // One-time migration: existing players who already bought old permanent consumables get 1 starter pack!
+      if (!parsed.consumables) {
+        for (const cid of CONSUMABLE_IDS) {
+          if (
+            ownedItems.includes(cid as ShopItemId) ||
+            ownedBlackMarketItems.includes(cid as BlackMarketItemId)
+          ) {
+            consumables[cid] = MIGRATION_PACKS[cid];
+          }
+        }
+      }
+
       return {
         points: typeof parsed.points === 'number' ? parsed.points : def.points,
         reputation: typeof parsed.reputation === 'number' ? parsed.reputation : def.reputation,
-        ownedItems: Array.isArray(parsed.ownedItems) ? (parsed.ownedItems as ShopItemId[]) : [],
-        ownedBlackMarketItems: Array.isArray(parsed.ownedBlackMarketItems)
-          ? (parsed.ownedBlackMarketItems as BlackMarketItemId[])
-          : [],
+        ownedItems,
+        ownedBlackMarketItems,
+        consumables,
         skillLevels: {
           ...def.skillLevels,
           ...(parsed.skillLevels ?? {}),
@@ -128,11 +167,37 @@ export class SaveManager {
     this.save();
   }
 
+  isConsumable(id: string): id is ConsumableId {
+    return (CONSUMABLE_IDS as string[]).includes(id);
+  }
+
+  getCharges(id: ConsumableId): number {
+    return Math.max(0, Math.floor(this.data.consumables[id] ?? 0));
+  }
+
+  addCharges(id: ConsumableId, amount: number, maxStack: number): number {
+    const prev = this.getCharges(id);
+    const next = Math.min(maxStack, prev + amount);
+    this.data.consumables[id] = next;
+    this.save();
+    return next - prev;
+  }
+
+  consumeCharge(id: ConsumableId): boolean {
+    const cur = this.getCharges(id);
+    if (cur <= 0) return false;
+    this.data.consumables[id] = cur - 1;
+    this.save();
+    return true;
+  }
+
   hasItem(id: ShopItemId): boolean {
+    if (this.isConsumable(id)) return this.getCharges(id) > 0;
     return this.data.ownedItems.includes(id);
   }
 
   hasBlackMarketItem(id: BlackMarketItemId): boolean {
+    if (this.isConsumable(id)) return this.getCharges(id) > 0;
     return this.data.ownedBlackMarketItems.includes(id);
   }
 

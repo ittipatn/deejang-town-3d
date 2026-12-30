@@ -2605,6 +2605,17 @@ body,
   transform: scale(1.28);
 }
 
+.crosshair-ammo {
+  background: rgba(15, 23, 42, 0.85);
+  color: #38bdf8;
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
 .crosshair-target-label {
   background: rgba(185, 28, 28, 0.9);
   color: #fef08a;

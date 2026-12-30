@@ -13,6 +13,14 @@ import {
 
 export const SHOP_ITEMS: ShopItemDef[] = [
   {
+    id: 'heal_potion',
+    icon: '🍰',
+    name: 'ขนมฟื้นหัวใจ (ใช้แล้วหมด)',
+    price: 110,
+    description: 'ซื้อ 1 ชุดได้ 3 ชิ้น! กด [K] หรือแตะชิปเพื่อกินฟื้นพลัง +2 ❤️ ทันทีเวลาสู้บอสหรือหนีตำรวจ!',
+    consumable: { packAmount: 3, maxStack: 12, unit: 'ชิ้น' },
+  },
+  {
     id: 'turbo_sneakers',
     icon: '👟',
     name: 'รองเท้าเทอร์โบ',
@@ -36,9 +44,10 @@ export const SHOP_ITEMS: ShopItemDef[] = [
   {
     id: 'stop_sign',
     icon: '🛑',
-    name: 'ป้ายหยุดรถวิเศษ',
-    price: 280,
-    description: 'กด [R] ชูป้ายหยุดรถ รถทุกคันในเมืองจะหยุดนิ่ง 6 วินาที พาคนข้ามถนนปลอดภัย!',
+    name: 'ป้ายหยุดรถวิเศษ (ใช้แล้วหมด)',
+    price: 95,
+    description: 'ซื้อ 1 ชุดใช้ได้ 5 ครั้ง! กด [R] ชูป้ายหยุดรถทุกคันในเมือง 6 วิ (หมดแล้วซื้อเติมใหม่ได้)',
+    consumable: { packAmount: 5, maxStack: 20, unit: 'ครั้ง' },
   },
   {
     id: 'cash_magnet',
@@ -57,16 +66,18 @@ export const SHOP_ITEMS: ShopItemDef[] = [
   {
     id: 'water_blaster',
     icon: '🔫',
-    name: 'ปืนฉีดน้ำแรงดันสูง',
-    price: 480,
-    description: 'กด [U] เปิดโหมดเล็งเป้า Crosshair + คลิกซ้าย/F ยิงกระสุนน้ำแรงดันสูง! มีระบบช่วยล็อกเป้าเล็งง่ายมาก!',
+    name: 'ปืนฉีดน้ำแรงดันสูง (เติมน้ำ)',
+    price: 120,
+    description: 'ซื้อ 1 ชุดได้กระสุนน้ำ 30 นัด! กด [U] เล็งเป้า Crosshair ยิงระยะไกล (กระสุนหมดซื้อเติมใหม่ได้)',
+    consumable: { packAmount: 30, maxStack: 120, unit: 'นัด' },
   },
   {
     id: 'star_blaster',
     icon: '🌟',
-    name: 'ปืนสตาร์บลาสเตอร์',
-    price: 580,
-    description: 'ปืนเลเซอร์ฮีโร่สุดเท่! กด [U] ถือปืนขึ้นเป้าเล็ง Crosshair ยิงรัวไว กระสุนพลาสม่าแรง + ล็อกเป้าอัตโนมัติ!',
+    name: 'ปืนสตาร์บลาสเตอร์ (เติมพลังงาน)',
+    price: 220,
+    description: 'ซื้อ 1 ชุดได้พลังงานสตาร์ 40 นัด! ยิงรัวไวแรงมาก พร้อมเป้า Crosshair ล็อกเป้าอัตโนมัติ!',
+    consumable: { packAmount: 40, maxStack: 160, unit: 'นัด' },
   },
   {
     id: 'hero_cape',
@@ -136,16 +147,18 @@ export const BLACK_MARKET_ITEMS: BlackMarketItemDef[] = [
   {
     id: 'smoke_bomb',
     icon: '💨',
-    name: 'ระเบิดควันหนีตำรวจ',
-    price: 260,
-    description: 'กด [X] ปาระเบิดควันสีม่วง ยกเลิกสถานะตำรวจไล่จับทันที! (คูลดาวน์ 25 วิ)',
+    name: 'ระเบิดควันหนีตำรวจ (ใช้แล้วหมด)',
+    price: 110,
+    description: 'ซื้อ 1 ชุดได้ 3 ลูก! กด [X] ปาระเบิดควันล้างดาวตำรวจทันที (หมดแล้วซื้อเติมใหม่ได้)',
+    consumable: { packAmount: 3, maxStack: 15, unit: 'ลูก' },
   },
   {
     id: 'banana_trap',
     icon: '🍌',
-    name: 'กับดักเปลือกกล้วยลื่น',
-    price: 300,
-    description: 'กด [I] วางเปลือกกล้วยบนถนน! รถตำรวจ โจร และมอนสเตอร์เหยียบแล้วลื่นหมุนติ้ว!',
+    name: 'กับดักเปลือกกล้วย (ใช้แล้วหมด)',
+    price: 85,
+    description: 'ซื้อ 1 ชุดได้ 5 ชิ้น! กด [I] วางดักถนนทำให้รถตำรวจ โจร และมอนสเตอร์ลื่นหมุนติ้ว!',
+    consumable: { packAmount: 5, maxStack: 20, unit: 'ชิ้น' },
   },
   {
     id: 'sneaky_boots',
@@ -184,6 +197,15 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     maxLevel: 6,
     description: (lv) =>
       `อัพดาเมจสัตว์เลี้ยงทุกตัว (เริ่ม 1 DMG → ปัจจุบัน ${1 + lv} ดาเมจ/ครั้ง | โจมตีเฉพาะมอนสเตอร์ & บอส)`,
+  },
+  {
+    id: 'max_hearts',
+    icon: '💖',
+    name: 'กายาเหล็กเพิ่มหัวใจสูงสุด',
+    basePrice: 450,
+    maxLevel: 3,
+    description: (lv) =>
+      `เพิ่มจำนวนหัวใจสูงสุดถาวร! (เริ่ม 5 ดวง → อัพเป็น ${5 + lv} ❤️ สูงสุด 8 ดวง!)`,
   },
   {
     id: 'speed',
@@ -270,7 +292,7 @@ export function getHeroForm(id: HeroFormId): HeroFormDef {
 }
 
 export function getSkillUpgradePrice(def: SkillUpgradeDef, currentLevel: number): number {
-  const mult = def.id === 'pet_attack' ? 1.58 : 1.5;
+  const mult = def.id === 'max_hearts' ? 1.65 : def.id === 'pet_attack' ? 1.58 : 1.5;
   return Math.round(def.basePrice * Math.pow(mult, currentLevel));
 }
 

@@ -38,10 +38,11 @@ export class PlayerController {
   isGrounded = true;
   private airJumpsLeft = 0;
 
-  // 5-Heart Health & 10-Second KO Countdown System!
-  readonly maxHp = 5;
+  // Dynamic Heart Health (5 base, up to 8 via max_hearts skill!) & 10-Second KO Countdown System
+  maxHp = 5;
   hp = 5;
   koTimer = 0; // 10s countdown when hp hits 0!
+  healPotionCooldown = 0;
   private damageInvulnTimer = 0;
   private regenTimer = 0;
 
@@ -191,6 +192,14 @@ export class PlayerController {
   }
 
   syncEquipment(save: SaveManager): void {
+    const newMax = 5 + save.getSkillLevel('max_hearts');
+    if (newMax !== this.maxHp) {
+      const gained = Math.max(0, newMax - this.maxHp);
+      this.maxHp = newMax;
+      if (this.hp > this.maxHp) this.hp = this.maxHp;
+      else if (gained > 0 && this.koTimer <= 0) this.hp = Math.min(this.maxHp, this.hp + gained);
+    }
+
     const hasGloves = save.hasItem('hero_gloves');
     const hasCape = save.hasItem('hero_cape');
     const hasTurbo = save.hasItem('turbo_sneakers');
@@ -502,6 +511,7 @@ export class PlayerController {
   triggerSmokeBomb(save: SaveManager, audio: AudioManager, particles: ParticleSystem): boolean {
     if (!save.hasBlackMarketItem('smoke_bomb')) return false;
     if (this.smokeBombCooldown > 0) return false;
+    if (!save.consumeCharge('smoke_bomb')) return false;
     this.smokeBombCooldown = 25.0;
     audio.playDash();
     for (let i = 0; i < 10; i++) {
@@ -515,9 +525,26 @@ export class PlayerController {
     return true;
   }
 
+  useHealPotion(save: SaveManager, audio: AudioManager, particles: ParticleSystem): 'healed' | 'full' | 'empty' | 'cooldown' {
+    if (this.koTimer > 0) return 'cooldown';
+    if (this.healPotionCooldown > 0) return 'cooldown';
+    if (!save.hasItem('heal_potion')) return 'empty';
+    if (this.hp >= this.maxHp) return 'full';
+    if (!save.consumeCharge('heal_potion')) return 'empty';
+
+    this.healPotionCooldown = 2.5;
+    this.healHearts(2);
+    this.triggerCheer();
+    audio.playGoodDeed(3);
+    particles.spawnCelebration(this.position);
+    particles.spawnFloatingText(this.position, '🍰 ฟื้นพลัง +2 ❤️!', 'good');
+    return 'healed';
+  }
+
   triggerStopSign(save: SaveManager, audio: AudioManager): boolean {
     if (!save.hasItem('stop_sign')) return false;
     if (this.stopSignCooldown > 0) return false;
+    if (!save.consumeCharge('stop_sign')) return false;
     this.stopSignActiveTimer = 6.0;
     this.stopSignCooldown = 11.0;
     if (this.rig.stopSignProp) this.rig.stopSignProp.visible = true;
@@ -619,6 +646,7 @@ export class PlayerController {
     if (this.stuntBonusCooldown > 0) this.stuntBonusCooldown = Math.max(0, this.stuntBonusCooldown - dt);
     if (this.stopSignCooldown > 0) this.stopSignCooldown = Math.max(0, this.stopSignCooldown - dt);
     if (this.smokeBombCooldown > 0) this.smokeBombCooldown = Math.max(0, this.smokeBombCooldown - dt);
+    if (this.healPotionCooldown > 0) this.healPotionCooldown = Math.max(0, this.healPotionCooldown - dt);
     if (this.adrenalineTimer > 0) this.adrenalineTimer = Math.max(0, this.adrenalineTimer - dt);
     if (this.carHitCooldown > 0) this.carHitCooldown = Math.max(0, this.carHitCooldown - dt);
     if (this.webSlowTimer > 0) this.webSlowTimer = Math.max(0, this.webSlowTimer - dt);

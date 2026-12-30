@@ -6,7 +6,7 @@ import {
   TOWN_UPGRADES,
 } from '../game/ShopSystem';
 import { SaveManager } from '../game/SaveManager';
-import { BlackMarketItemId, ShopItemId, SkillUpgradeId } from '../game/types';
+import { BlackMarketItemId, ConsumableId, ShopItemId, SkillUpgradeId } from '../game/types';
 
 export type ShopTab = 'items' | 'skills' | 'town' | 'blackmarket';
 
@@ -98,10 +98,42 @@ export class ShopModal {
 
     if (this.activeTab === 'items') {
       for (const item of SHOP_ITEMS) {
-        const owned = this.save.hasItem(item.id);
         const price = Math.round(item.price * heroMult);
         const canAfford = this.save.data.points >= price;
 
+        if (item.consumable) {
+          const cid = item.id as ConsumableId;
+          const cur = this.save.getCharges(cid);
+          const isFull = cur >= item.consumable.maxStack;
+
+          const card = document.createElement('div');
+          card.className = `shop-item ${cur > 0 ? 'owned' : ''}`;
+          card.innerHTML = `
+            <div class="shop-item-icon">${item.icon}</div>
+            <div class="shop-item-name">${item.name} <span class="lv-pill">${cur}/${item.consumable.maxStack} ${item.consumable.unit}</span></div>
+            <div class="shop-item-desc">${item.description}</div>
+          `;
+          const btn = document.createElement('button');
+          btn.className = `shop-buy-btn ${isFull ? 'owned-btn' : ''}`;
+          if (isFull) {
+            btn.textContent = `📦 เต็มคลังแล้ว (${cur} ${item.consumable.unit})`;
+            btn.disabled = true;
+          } else {
+            btn.textContent = canAfford
+              ? `ซื้อเติม +${item.consumable.packAmount} ${item.consumable.unit} (${price} ⭐)`
+              : `ต้องมี ${price} ⭐`;
+            btn.disabled = !canAfford;
+            btn.addEventListener('click', () => {
+              this.onPurchaseItem(item.id);
+              this.render();
+            });
+          }
+          card.appendChild(btn);
+          this.gridEl.appendChild(card);
+          continue;
+        }
+
+        const owned = this.save.hasItem(item.id);
         const card = document.createElement('div');
         card.className = `shop-item ${owned ? 'owned' : ''}`;
         card.innerHTML = `
@@ -112,7 +144,7 @@ export class ShopModal {
         const btn = document.createElement('button');
         btn.className = `shop-buy-btn ${owned ? 'owned-btn' : ''}`;
         if (owned) {
-          btn.textContent = '✅ สวมใส่แล้ว';
+          btn.textContent = '✅ สวมใส่แล้ว (ถาวร)';
           btn.disabled = true;
         } else {
           btn.textContent = canAfford ? `ซื้อ ${price} ⭐` : `ต้องมี ${price} ⭐`;
@@ -189,10 +221,42 @@ export class ShopModal {
       }
     } else if (this.activeTab === 'blackmarket') {
       for (const bm of BLACK_MARKET_ITEMS) {
-        const owned = this.save.hasBlackMarketItem(bm.id);
         const price = Math.round(bm.price * bmMult);
         const canAfford = this.save.data.points >= price;
 
+        if (bm.consumable) {
+          const cid = bm.id as ConsumableId;
+          const cur = this.save.getCharges(cid);
+          const isFull = cur >= bm.consumable.maxStack;
+
+          const card = document.createElement('div');
+          card.className = `shop-item bm-item ${cur > 0 ? 'owned' : ''}`;
+          card.innerHTML = `
+            <div class="shop-item-icon">${bm.icon}</div>
+            <div class="shop-item-name">${bm.name} <span class="lv-pill">${cur}/${bm.consumable.maxStack} ${bm.consumable.unit}</span></div>
+            <div class="shop-item-desc">${bm.description}</div>
+          `;
+          const btn = document.createElement('button');
+          btn.className = `shop-buy-btn ${isFull ? 'owned-btn' : ''}`;
+          if (isFull) {
+            btn.textContent = `📦 เต็มคลังแล้ว (${cur} ${bm.consumable.unit})`;
+            btn.disabled = true;
+          } else {
+            btn.textContent = canAfford
+              ? `ซื้อเติม +${bm.consumable.packAmount} ${bm.consumable.unit} (${price} ⭐)`
+              : `ต้องมี ${price} ⭐`;
+            btn.disabled = !canAfford;
+            btn.addEventListener('click', () => {
+              this.onPurchaseBlackMarket(bm.id);
+              this.render();
+            });
+          }
+          card.appendChild(btn);
+          this.gridEl.appendChild(card);
+          continue;
+        }
+
+        const owned = this.save.hasBlackMarketItem(bm.id);
         const card = document.createElement('div');
         card.className = `shop-item bm-item ${owned ? 'owned' : ''}`;
         card.innerHTML = `
@@ -203,7 +267,7 @@ export class ShopModal {
         const btn = document.createElement('button');
         btn.className = `shop-buy-btn ${owned ? 'owned-btn' : ''}`;
         if (owned) {
-          btn.textContent = '✅ ปลดล็อกแล้ว';
+          btn.textContent = '✅ ปลดล็อกแล้ว (ถาวร)';
           btn.disabled = true;
         } else {
           btn.textContent = canAfford ? `ซื้อ ${price} ⭐` : `ต้องมี ${price} ⭐`;

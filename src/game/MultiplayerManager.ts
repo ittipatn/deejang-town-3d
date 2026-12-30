@@ -680,7 +680,7 @@ export class MultiplayerManager {
     const labels: WorldLabel[] = [];
     for (const p of this.peers.values()) {
       const yOffset = p.state.form === 'hulk' ? 4.1 : 2.95;
-      const peerHp = typeof p.state.hp === 'number' ? Math.max(0, Math.min(5, p.state.hp)) : 5;
+      const peerHp = typeof p.state.hp === 'number' ? Math.max(0, Math.min(8, p.state.hp)) : 5;
       const hearts = peerHp > 0 ? ' ' + '❤️'.repeat(peerHp) : ' 💫KO';
       const badge = p.state.wanted
         ? p.state.dizzy
