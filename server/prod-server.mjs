@@ -8,6 +8,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT || 3000);
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '1112D';
+const EPOCH_FILE = path.resolve(__dirname, '.reset-epoch');
+let serverResetEpoch = 0;
+try {
+  if (fs.existsSync(EPOCH_FILE)) {
+    serverResetEpoch = Number(fs.readFileSync(EPOCH_FILE, 'utf8').trim()) || 0;
+  }
+} catch {
+  // ignore
+}
+function persistResetEpoch(epoch) {
+  try {
+    fs.writeFileSync(EPOCH_FILE, String(epoch), 'utf8');
+  } catch {
+    // ignore
+  }
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -61,7 +77,7 @@ const server = http.createServer((req, res) => {
           res.end(JSON.stringify({ ok: false, error: 'รหัสผ่าน Admin ไม่ถูกต้อง!' }));
           return;
         }
-        const result = resetRoomState(String(parsed.room ?? 'TOWN1'), Boolean(parsed.wipePlayers));
+        const result = resetEntireServer();
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, ...result }));
       } catch {
@@ -126,28 +142,47 @@ function ensureRoomPowerUps(room) {
   return list;
 }
 
-function resetRoomState(roomCode, wipePlayers) {
-  const room = roomCode.trim().toUpperCase().slice(0, 12) || 'TOWN1';
-  roomBosses.delete(room);
-  roomNextBossLevel.set(room, 1);
-  roomPowerUps.delete(room);
-  const freshPowerUps = ensureRoomPowerUps(room);
-  const affected = getRoomClients(room);
-  for (const c of affected) {
-    if (wipePlayers) {
-      c.state.points = 50;
-      c.state.reputation = 0;
-      c.state.wanted = false;
-      c.state.hp = 5;
-    }
+function resetEntireServer() {
+  serverResetEpoch = Date.now();
+  persistResetEpoch(serverResetEpoch);
+  roomBosses.clear();
+  roomNextBossLevel.clear();
+  roomPowerUps.clear();
+
+  const roomsSeen = new Set();
+  let affectedPlayers = 0;
+  for (const c of clients.values()) {
+    if (c.ws.readyState !== WebSocket.OPEN) continue;
+    affectedPlayers += 1;
+    roomsSeen.add(c.room);
+    c.state.points = 50;
+    c.state.reputation = 0;
+    c.state.wanted = false;
+    c.state.hp = 5;
+    c.state.drivingCar = false;
+    c.state.hat = 'none';
+    c.state.form = null;
+    c.state.hasCape = false;
+    c.state.hasGloves = false;
+    c.state.hasTurbo = false;
+    c.state.skateboard = false;
+    c.state.appearance = {
+      gender: 'boy',
+      hairStyle: 'spiky',
+      hairColor: 0x3b2314,
+      shirtColor: 0x38bdf8,
+    };
   }
-  broadcastToRoom(room, {
-    type: 'room_reset',
-    room,
-    wipePlayers,
-    powerUps: freshPowerUps,
-  });
-  return { room, affectedPlayers: affected.length };
+
+  for (const r of roomsSeen) {
+    const freshPowerUps = ensureRoomPowerUps(r);
+    broadcastToRoom(r, {
+      type: 'server_reset',
+      resetEpoch: serverResetEpoch,
+      powerUps: freshPowerUps,
+    });
+  }
+  return { affectedPlayers, resetEpoch: serverResetEpoch, roomsReset: roomsSeen.size };
 }
 
 server.on('upgrade', (req, socket, head) => {
@@ -254,7 +289,7 @@ wss.on('connection', (ws) => {
 
   const conn = { ws, id, room: 'TOWN1', state: defaultState };
   clients.set(id, conn);
-  ws.send(JSON.stringify({ type: 'welcome', id }));
+  ws.send(JSON.stringify({ type: 'welcome', id, resetEpoch: serverResetEpoch }));
 
   ws.on('message', (data) => {
     try {
@@ -287,6 +322,7 @@ wss.on('connection', (ws) => {
             activeBoss: activeBoss ? serializeBoss(activeBoss) : null,
             nextBossLevel: roomNextBossLevel.get(nextRoom) ?? 1,
             powerUps,
+            resetEpoch: serverResetEpoch,
           })
         );
         broadcastToRoom(nextRoom, { type: 'player_joined', player: conn.state }, id);

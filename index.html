@@ -315,7 +315,7 @@
         <div class="modal-card help-card">
           <div class="modal-header">
             <div>
-              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.8.0</span></h2>
+              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.9.0</span></h2>
               <p>สำรวจเมือง 3D Open World ทำความดีเก็บแต้ม หรือจะลองป่วนดูก็ได้!</p>
             </div>
             <button id="btn-close-help" class="close-btn">✕</button>
@@ -370,7 +370,7 @@
       <div id="start-screen" class="start-screen">
         <div class="start-card">
           <button id="btn-open-admin" class="admin-open-btn" title="ผู้ดูแลระบบรีเซ็ทห้อง">🔑 Admin</button>
-          <div class="start-badge">3D SD OPEN WORLD • v1.8.0</div>
+          <div class="start-badge">3D SD OPEN WORLD • v1.9.0</div>
           <h1 class="start-title">ดีจังทาวน์ <span>DeeJang Town</span></h1>
           <p class="start-subtitle">
             ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก! เก็บเงินคืนตำรวจ • ปราบมอนสเตอร์/บอส • ซิ่งรถสไตล์ GTA
@@ -430,37 +430,29 @@
           </div>
         </div>
       </div>
-      <!-- Admin Room Reset Modal (accessible from Start Screen) -->
+      <!-- Admin Full Server Reset Modal (accessible from Start Screen) -->
       <div id="admin-modal" class="modal-backdrop hidden">
         <div class="modal-card admin-card">
           <div class="modal-header">
             <div>
-              <h2>🔑 Admin — รีเซ็ทห้อง Multiplayer</h2>
-              <p>กรอกรหัสผ่านผู้ดูแลระบบเพื่อรีเซ็ทบอส ไอเทม หรือเริ่มห้องใหม่</p>
+              <h2>🔑 Admin — รีเซ็ททั้งเซิร์ฟเวอร์</h2>
+              <p>รีเซ็ททุกห้อง บอส ไอเทม และล้างตัวละคร/เซฟของผู้เล่นทุกคน (รวมคนที่ออฟไลน์อยู่เมื่อกลับเข้ามา)</p>
             </div>
             <button id="btn-close-admin" class="close-btn">✕</button>
           </div>
           <div class="admin-form">
             <label class="mp-field">
-              <span>รหัสห้องที่ต้องการรีเซ็ท</span>
-              <input id="admin-room-input" type="text" maxlength="12" value="TOWN1" placeholder="TOWN1" />
-            </label>
-            <label class="mp-field">
               <span>รหัสผ่าน Admin</span>
               <input id="admin-pass-input" type="password" maxlength="32" placeholder="กรอกรหัสผ่าน Admin..." />
             </label>
-            <label class="admin-check-row">
-              <input id="admin-wipe-check" type="checkbox" checked />
-              <span>ล้างแต้ม/ของเซฟของผู้เล่นในห้องนี้ด้วย (Full Wipe เริ่มใหม่หมด)</span>
-            </label>
             <div id="admin-status" class="admin-status"></div>
-            <button id="btn-admin-reset" class="danger-btn admin-submit-btn">🔄 ยืนยันรีเซ็ทห้องใหม่</button>
+            <button id="btn-admin-reset" class="danger-btn admin-submit-btn">🔄 ยืนยันรีเซ็ททั้งเซิร์ฟเวอร์ &amp; ตัวละครทุกคน</button>
           </div>
         </div>
       </div>
 
       <!-- Subtle Always-Visible Game Version Tag -->
-      <div class="game-version-tag">v1.8.0</div>
+      <div class="game-version-tag">v1.9.0</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

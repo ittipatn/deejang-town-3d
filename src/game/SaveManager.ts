@@ -167,6 +167,29 @@ export class SaveManager {
     this.save();
   }
 
+  getAppliedResetEpoch(): number {
+    try {
+      return Number(localStorage.getItem('deejang_server_reset_epoch') ?? '0') || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  setAppliedResetEpoch(epoch: number): void {
+    try {
+      localStorage.setItem('deejang_server_reset_epoch', String(epoch));
+    } catch {
+      // ignore
+    }
+  }
+
+  applyServerResetIfNewer(epoch: number): boolean {
+    if (!epoch || epoch <= this.getAppliedResetEpoch()) return false;
+    this.reset();
+    this.setAppliedResetEpoch(epoch);
+    return true;
+  }
+
   isConsumable(id: string): id is ConsumableId {
     return (CONSUMABLE_IDS as string[]).includes(id);
   }

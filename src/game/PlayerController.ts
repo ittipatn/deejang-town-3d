@@ -106,6 +106,12 @@ export class PlayerController {
     this.rig.root.position.copy(this.position);
     scene.add(this.rig.root);
 
+    // Detach 3D directional radar arrow into world scene so it works BOTH on foot AND while driving a car!
+    if (this.rig.radarArrow) {
+      this.rig.root.remove(this.rig.radarArrow);
+      scene.add(this.rig.radarArrow);
+    }
+
     // Translucent Golden Shield Bubble for Shield Power-Up!
     this.shieldBubble = new THREE.Mesh(
       new THREE.SphereGeometry(1.55, 20, 16),
@@ -552,18 +558,30 @@ export class PlayerController {
     return true;
   }
 
-  updateRadarArrow(targetPos: THREE.Vector3 | null, hasRadar: boolean): void {
-    if (!this.rig.radarArrow) return;
-    if (!hasRadar || !targetPos) {
-      this.rig.radarArrow.visible = false;
+  updateRadarArrow(targetPos: THREE.Vector3 | null, visible: boolean, colorHex = 0x22c55e): void {
+    const arrow = this.rig.radarArrow;
+    if (!arrow) return;
+    if (!visible || !targetPos) {
+      arrow.visible = false;
       return;
     }
-    this.rig.radarArrow.visible = true;
+    arrow.visible = true;
     const dx = targetPos.x - this.position.x;
     const dz = targetPos.z - this.position.z;
     const worldAngle = Math.atan2(dx, dz);
-    this.rig.radarArrow.rotation.y = worldAngle - this.facingYaw;
-    this.rig.radarArrow.position.y = 3.15 + Math.sin(performance.now() * 0.006) * 0.14;
+    arrow.position.set(
+      this.position.x,
+      this.position.y + 3.35 + Math.sin(performance.now() * 0.006) * 0.16,
+      this.position.z
+    );
+    arrow.rotation.y = worldAngle;
+    arrow.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mat = (obj as THREE.Mesh).material as THREE.MeshToonMaterial;
+        if (mat?.color) mat.color.setHex(colorHex);
+        if (mat?.emissive) mat.emissive.setHex(colorHex);
+      }
+    });
   }
 
   update(

@@ -445,7 +445,8 @@ export class HudController {
     bossHp: { hp: number; maxHp: number; knockedOut: boolean; bossType: BossType; level: number; rewardBase: number } | null,
     taxiDest?: string | null,
     isDrivingCar = false,
-    carDurabilityPct = 100
+    carDurabilityPct = 100,
+    kittenDistMeters: number | null = null
   ): void {
     this.staminaFillEl.style.width = `${Math.max(0, Math.min(100, stamina))}%`;
 
@@ -468,8 +469,11 @@ export class HudController {
     } else if (carryingKitten) {
       this.carryBannerEl.classList.remove('hidden');
       this.carryIconEl.textContent = '🐱';
-      this.carryTitleEl.textContent = 'อุ้มลูกแมวอยู่บนหัว!';
-      this.carrySubEl.textContent = 'พาไปคืนเจ้าของที่วงกลมสีส้ม (+65 ⭐)';
+      this.carryTitleEl.textContent =
+        kittenDistMeters !== null
+          ? `อุ้มลูกแมวอยู่บนหัว! (อีก ${kittenDistMeters} ม.)`
+          : 'อุ้มลูกแมวอยู่บนหัว!';
+      this.carrySubEl.textContent = 'เดินหรือขับรถตามลูกศรสีส้มบนหัวไปคืนเจ้าของ (+85 ⭐)';
     } else if (isEscorting) {
       this.carryBannerEl.classList.remove('hidden');
       this.carryIconEl.textContent = '🚦';

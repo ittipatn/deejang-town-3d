@@ -126,6 +126,7 @@ interface KittenQuest {
   kittenBeacon: THREE.Mesh;
   ownerRig: SDCharacterRig;
   ownerRing: THREE.Mesh;
+  ownerBeacon: THREE.Mesh;
   kittenPos: THREE.Vector3;
   ownerPos: THREE.Vector3;
   pickedUp: boolean;
@@ -455,19 +456,39 @@ export class MissionManager {
     kittenBeacon.position.set(pick.perch.x, 3.3, pick.perch.z);
     this.scene.add(kittenBeacon);
 
+    // Pick a RANDOM far-away owner spot (45m–95m away) across the map so rescuing feels like an adventure!
+    const farSpots = this.world.safeWalkSpots.filter((s) => {
+      const d = Math.hypot(s.x - pick.perch.x, s.z - pick.perch.z);
+      return d >= 45 && d <= 98;
+    });
+    const fallbackSpots = [...this.world.safeWalkSpots].sort(
+      (a, b) =>
+        Math.hypot(b.x - pick.perch.x, b.z - pick.perch.z) -
+        Math.hypot(a.x - pick.perch.x, a.z - pick.perch.z)
+    );
+    const chosenOwner =
+      farSpots.length > 0
+        ? farSpots[Math.floor(Math.random() * farSpots.length)].clone()
+        : (fallbackSpots[0]?.clone() ?? pick.ownerPos.clone());
+
     const ownerRig = createSDCharacter({ archetype: 'civilian', shirtColor: 0xf472b6 });
-    ownerRig.root.position.copy(pick.ownerPos);
+    ownerRig.root.position.copy(chosenOwner);
     ownerRig.setMood('surprised');
     this.scene.add(ownerRig.root);
 
     const ownerRing = new THREE.Mesh(
-      new THREE.RingGeometry(1.3, 1.85, 24),
-      new THREE.MeshBasicMaterial({ color: 0xfb923c, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+      new THREE.RingGeometry(1.5, 2.2, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfb923c, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
     );
     ownerRing.rotation.x = -Math.PI / 2;
-    ownerRing.position.set(pick.ownerPos.x, 0.19, pick.ownerPos.z);
+    ownerRing.position.set(chosenOwner.x, 0.19, chosenOwner.z);
     ownerRing.visible = false;
     this.scene.add(ownerRing);
+
+    const ownerBeacon = this.createBeaconBeam(0xfb923c, 16);
+    ownerBeacon.position.set(chosenOwner.x, 8.0, chosenOwner.z);
+    ownerBeacon.visible = false;
+    this.scene.add(ownerBeacon);
 
     this.kittenQuest = {
       id: this.nextId('kitten'),
@@ -475,10 +496,16 @@ export class MissionManager {
       kittenBeacon,
       ownerRig,
       ownerRing,
+      ownerBeacon,
       kittenPos: pick.perch.clone(),
-      ownerPos: pick.ownerPos.clone(),
+      ownerPos: chosenOwner,
       pickedUp: false,
     };
+  }
+
+  getKittenOwnerDistance(playerPos: THREE.Vector3): number | null {
+    if (!this.carryingKitten || !this.kittenQuest) return null;
+    return Math.round(Math.hypot(playerPos.x - this.kittenQuest.ownerPos.x, playerPos.z - this.kittenQuest.ownerPos.z));
   }
 
   private spawnThief(): void {
@@ -1032,8 +1059,8 @@ export class MissionManager {
     if (this.thief && this.thief.knockedOut && playerPos.distanceTo(this.thief.position) < 3.2) {
       return { key: 'E', text: `จับกุมโจร (+${this.thief.rewardBase} ⭐)` };
     }
-    if (this.kittenQuest && this.carryingKitten && playerPos.distanceTo(this.kittenQuest.ownerPos) < 3.2) {
-      return { key: 'E', text: 'คืนลูกแมวให้เจ้าของ (+65 ⭐)' };
+    if (this.kittenQuest && this.carryingKitten && playerPos.distanceTo(this.kittenQuest.ownerPos) < 3.4) {
+      return { key: 'E', text: 'คืนลูกแมวให้เจ้าของ (+85 ⭐)' };
     }
     if (this.kittenQuest && !this.kittenQuest.pickedUp) {
       const horizDist = Math.hypot(
@@ -1154,8 +1181,8 @@ export class MissionManager {
     }
 
     // 3. Return kitten to owner
-    if (this.kittenQuest && this.carryingKitten && p.distanceTo(this.kittenQuest.ownerPos) < 3.5) {
-      const gained = this.rewardGoodDeed(65, player, 18, 1, true);
+    if (this.kittenQuest && this.carryingKitten && p.distanceTo(this.kittenQuest.ownerPos) < 3.6) {
+      const gained = this.rewardGoodDeed(85, player, 22, 1, true);
       this.save.data.stats.kittensRescued += 1;
       this.save.save();
       this.carryingKitten = false;
@@ -1176,6 +1203,7 @@ export class MissionManager {
       this.cb.onQuestEvent('rescue_kitten', 1);
       this.scene.remove(this.kittenQuest.ownerRig.root);
       this.scene.remove(this.kittenQuest.ownerRing);
+      this.scene.remove(this.kittenQuest.ownerBeacon);
       this.kittenQuest = null;
       this.kittenRespawnTimer = 15;
       this.cb.onScoreChanged();
@@ -1195,9 +1223,11 @@ export class MissionManager {
         this.scene.remove(this.kittenQuest.kittenMesh);
         this.scene.remove(this.kittenQuest.kittenBeacon);
         this.kittenQuest.ownerRing.visible = true;
+        this.kittenQuest.ownerBeacon.visible = true;
+        const dist = Math.round(p.distanceTo(this.kittenQuest.ownerPos));
         this.audio.playMeow();
         this.particles.spawnFloatingText(p, '🐱 อุ้มเจ้าเหมียวขึ้นหัว!', 'good');
-        this.cb.onToast('🐱 พาลูกแมวกลับไปคืนเจ้าของที่วงกลมสีส้มใกล้ๆ (+110 ⭐)', 'normal');
+        this.cb.onToast(`🐱 พาลูกแมวไปคืนเจ้าของตามลูกศรสีส้มบนหัว! (ห่าง ${dist} ม. • รับ +85 ⭐)`, 'normal');
         return;
       }
     }

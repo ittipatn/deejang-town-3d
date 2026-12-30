@@ -301,26 +301,12 @@ export class GameEngine {
           this.hud.showToast(`⚡ "${byName}" ชิงเก็บไอเทม ${def.icon} ${def.name} ไปแล้ว!`, 'alert');
         }
       },
-      onRoomReset: (room, wipePlayers, freshPowerUps) => {
-        this.missions.forceClearBoss();
-        this.vehicles.exitCar(this.player, true);
-        this.npcs.clearWanted();
-        this.powerUps.syncOnlineSnapshot(freshPowerUps);
-        if (wipePlayers) {
-          this.save.reset();
-          this.equippedGun = null;
-          this.player.rig.setHeldGun?.(null);
-          this.player.syncEquipment(this.save);
-          this.syncTownProgression(true);
-        } else {
-          this.save.data.bossLevel = 1;
-          this.save.save();
-        }
-        this.onScoreUpdated();
+      onServerReset: (resetEpoch, freshPowerUps, fromReconnect) => {
+        const wiped = this.save.applyServerResetIfNewer(resetEpoch);
+        if (!wiped && fromReconnect) return;
+        this.applyFullLocalReset(freshPowerUps);
         this.hud.showToast(
-          wipePlayers
-            ? `🔑 Admin รีเซ็ทห้อง "${room}" ใหม่ทั้งหมดแล้ว (เริ่มเกมใหม่ตั้งแต่ต้น!)`
-            : `🔑 Admin รีเซ็ทห้อง "${room}" ใหม่แล้ว! (รีเซ็ทบอส Lv.1 และไอเทมในแมพ)`,
+          '🔑 Admin รีเซ็ททั้งเซิร์ฟเวอร์และตัวละครทุกคนใหม่หมดแล้ว! เริ่มผจญภัยใหม่พร้อมกันเลย!',
           'alert'
         );
       },
@@ -456,6 +442,30 @@ export class GameEngine {
     window.addEventListener('orientationchange', () => setTimeout(() => this.onResize(), 180));
     this.animate();
   }
+
+  private applyFullLocalReset(freshPowerUps: { id: string; type: 'speed' | 'thunder' | 'shield' | 'magnet' | 'fever'; x: number; z: number }[] | null): void {
+    this.missions.forceClearBoss();
+    this.vehicles.exitCar(this.player, true);
+    this.vehicles.heroCarSavedHp = 145;
+    this.vehicles.heroCarRepairCooldown = 0;
+    this.npcs.clearWanted();
+    if (freshPowerUps) this.powerUps.syncOnlineSnapshot(freshPowerUps);
+
+    this.equippedGun = null;
+    this.player.rig.setHeldGun?.(null);
+    this.player.hp = 5;
+    this.player.maxHp = 5;
+    this.player.koTimer = 0;
+    this.player.feverGauge = 0;
+    this.player.position.set(0, 0, 14);
+    this.player.velocity.set(0, 0, 0);
+    this.player.syncEquipment(this.save);
+    this.syncTownProgression(true);
+    this.onScoreUpdated();
+    this.syncCharacterCreatorUi?.();
+  }
+
+  private syncCharacterCreatorUi?: () => void;
 
   private openShop(tab?: ShopTab): void {
     if (this.gachaModal.isOpen) this.gachaModal.close();
@@ -1114,6 +1124,7 @@ export class GameEngine {
       );
       this.player.rig.setAppearance?.(app);
     };
+    this.syncCharacterCreatorUi = syncCreatorUi;
 
     genderBtns.forEach((b) =>
       b.addEventListener('click', () => {
@@ -1157,15 +1168,12 @@ export class GameEngine {
     const openAdminBtn = document.getElementById('btn-open-admin')!;
     const adminModal = document.getElementById('admin-modal')!;
     const closeAdminBtn = document.getElementById('btn-close-admin')!;
-    const adminRoomInput = document.getElementById('admin-room-input') as HTMLInputElement;
     const adminPassInput = document.getElementById('admin-pass-input') as HTMLInputElement;
-    const adminWipeCheck = document.getElementById('admin-wipe-check') as HTMLInputElement;
     const adminResetBtn = document.getElementById('btn-admin-reset') as HTMLButtonElement;
     const adminStatusEl = document.getElementById('admin-status')!;
     const chatInput = document.getElementById('chat-input') as HTMLInputElement;
 
     openAdminBtn.addEventListener('click', () => {
-      adminRoomInput.value = (roomInput.value.trim() || 'TOWN1').toUpperCase();
       adminPassInput.value = '';
       adminStatusEl.textContent = '';
       adminStatusEl.className = 'admin-status';
@@ -1179,35 +1187,38 @@ export class GameEngine {
     });
 
     adminResetBtn.addEventListener('click', async () => {
-      const targetRoom = (adminRoomInput.value.trim() || 'TOWN1').toUpperCase();
       const password = adminPassInput.value;
-      const wipePlayers = adminWipeCheck.checked;
       if (!password) {
         adminStatusEl.textContent = '⚠️ กรุณากรอกรหัสผ่าน Admin';
         adminStatusEl.className = 'admin-status err';
         return;
       }
       adminResetBtn.disabled = true;
-      adminStatusEl.textContent = '⏳ กำลังส่งคำสั่งรีเซ็ทห้อง...';
+      adminStatusEl.textContent = '⏳ กำลังรีเซ็ททั้งเซิร์ฟเวอร์และตัวละครทุกคน...';
       adminStatusEl.className = 'admin-status';
       try {
         const res = await fetch('/api/admin/reset-room', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ room: targetRoom, password, wipePlayers }),
+          body: JSON.stringify({ password }),
         });
-        const data = (await res.json()) as { ok?: boolean; error?: string; room?: string; affectedPlayers?: number };
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          affectedPlayers?: number;
+          resetEpoch?: number;
+        };
         if (!res.ok || !data.ok) {
-          adminStatusEl.textContent = `❌ ${data.error || 'รีเซ็ทห้องไม่สำเร็จ'}`;
+          adminStatusEl.textContent = `❌ ${data.error || 'รีเซ็ทเซิร์ฟเวอร์ไม่สำเร็จ'}`;
           adminStatusEl.className = 'admin-status err';
         } else {
-          if (wipePlayers) {
+          if (data.resetEpoch) {
+            this.save.applyServerResetIfNewer(data.resetEpoch);
+          } else {
             this.save.reset();
-            this.player.syncEquipment(this.save);
-            this.syncTownProgression(true);
-            this.onScoreUpdated();
           }
-          adminStatusEl.textContent = `✅ รีเซ็ทห้อง "${data.room}" สำเร็จ! (แจ้งผู้เล่นออนไลน์ ${data.affectedPlayers ?? 0} คนแล้ว)`;
+          this.applyFullLocalReset(null);
+          adminStatusEl.textContent = `✅ รีเซ็ททั้งเซิร์ฟเวอร์ & ตัวละครทุกคนเรียบร้อย! (ออนไลน์ที่รีเซ็ททันที ${data.affectedPlayers ?? 0} คน + คนออฟไลน์จะถูกรีเซ็ทเมื่อกลับเข้ามา)`;
           adminStatusEl.className = 'admin-status ok';
           adminPassInput.value = '';
         }
@@ -1775,8 +1786,15 @@ export class GameEngine {
         this.audio.setBgmMode('chill');
       }
 
-      const nearestTarget = this.race.getCurrentTarget() ?? this.missions.getNearestMissionTarget(this.player.position);
-      this.player.updateRadarArrow(nearestTarget, this.save.hasItem('good_radar'));
+      const isCarryingKitten = this.missions.carryingKitten && this.missions.kittenQuest !== null;
+      const nearestTarget = isCarryingKitten
+        ? this.missions.kittenQuest!.ownerPos
+        : this.race.getCurrentTarget() ?? this.missions.getNearestMissionTarget(this.player.position);
+      this.player.updateRadarArrow(
+        nearestTarget,
+        isCarryingKitten || this.save.hasItem('good_radar'),
+        isCarryingKitten ? 0xfb923c : 0x22c55e
+      );
 
       this.sunLight.position.set(this.player.position.x + 32, 52, this.player.position.z + 24);
       this.sunLight.target.position.copy(this.player.position);
@@ -1885,7 +1903,8 @@ export class GameEngine {
       showBossBar,
       this.vehicles.taxiMission?.destName ?? null,
       this.vehicles.isDriving,
-      this.vehicles.getDurabilityPct()
+      this.vehicles.getDurabilityPct(),
+      this.missions.getKittenOwnerDistance(this.player.position)
     );
 
     this.hud.updateStreak(

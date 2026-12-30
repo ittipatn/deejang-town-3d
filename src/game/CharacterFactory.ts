@@ -411,6 +411,8 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
   const shirtMat = toonMat(shirtColor);
   const pantsMat = toonMat(pantsColor);
   const hairMat = toonMat(hairColor);
+  let origShirt = shirtColor;
+  let origHair = hairColor;
   const shoeMat = toonMat(opts.archetype === 'player' ? 0xef4444 : opts.archetype === 'boss' ? 0xfacc15 : 0x334155);
   const whiteMat = toonMat(0xffffff);
 
@@ -870,9 +872,7 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     root.add(formAura);
 
     const origSkin = skinColor;
-    const origShirt = shirtColor;
     const origPants = pantsColor;
-    const origHair = hairColor;
 
     setHat = (hat: HatId) => {
       if (!hatSlot) return;
@@ -1154,6 +1154,9 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
   const setAppearance = (app: CharacterAppearance) => {
     shirtMat.color.setHex(app.shirtColor);
     hairMat.color.setHex(app.hairColor);
+    // Keep base colors synced so untransforming from Hero Form restores chosen colors!
+    origShirt = app.shirtColor;
+    origHair = app.hairColor;
     if (skirtMesh) skirtMesh.visible = app.gender === 'girl';
     if (girlLashGroup) girlLashGroup.visible = app.gender === 'girl';
 

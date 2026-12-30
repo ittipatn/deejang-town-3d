@@ -112,7 +112,7 @@ export interface MultiplayerCallbacks {
   onRoomPowerUpsSnapshot: (list: NetPowerUp[]) => void;
   onRoomPowerUpSpawned: (item: NetPowerUp) => void;
   onRoomPowerUpClaimed: (id: string, powerType: PowerUpType, byId: string, byName: string) => void;
-  onRoomReset?: (room: string, wipePlayers: boolean, powerUps: NetPowerUp[]) => void;
+  onServerReset?: (resetEpoch: number, powerUps: NetPowerUp[] | null, fromReconnect: boolean) => void;
   onToast: (msg: string, variant?: 'good' | 'bad' | 'alert' | 'normal') => void;
 }
 
@@ -314,7 +314,11 @@ export class MultiplayerManager {
     const type = msg.type;
     if (type === 'welcome') {
       this.myId = String(msg.id ?? '');
+      const epoch = Number(msg.resetEpoch ?? 0);
+      if (epoch > 0) this.cb.onServerReset?.(epoch, null, true);
     } else if (type === 'room_snapshot') {
+      const epoch = Number(msg.resetEpoch ?? 0);
+      if (epoch > 0) this.cb.onServerReset?.(epoch, null, true);
       const list = Array.isArray(msg.players) ? (msg.players as NetPlayerState[]) : [];
       this.clearPeers();
       for (const p of list) this.upsertPeer(p);
@@ -415,9 +419,10 @@ export class MultiplayerManager {
         String(msg.byId ?? ''),
         String(msg.byName ?? 'เพื่อน')
       );
-    } else if (type === 'room_reset') {
+    } else if (type === 'server_reset') {
+      const epoch = Number(msg.resetEpoch ?? Date.now());
       const list = Array.isArray(msg.powerUps) ? (msg.powerUps as NetPowerUp[]) : [];
-      this.cb.onRoomReset?.(String(msg.room ?? this.myRoom), Boolean(msg.wipePlayers), list);
+      this.cb.onServerReset?.(epoch, list, false);
     }
   }
 
