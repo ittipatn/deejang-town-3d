@@ -69,11 +69,11 @@ const TEMPLATES: QuestTemplate[] = [
   },
   {
     type: 'transform_hero',
-    icon: '⚡',
+    icon: '👑',
     baseTarget: 1,
     maxTarget: 2,
-    baseReward: 85,
-    formatTitle: (t) => `แปลงร่างซูเปอร์ฮีโร่ ${t} ครั้ง`,
+    baseReward: 95,
+    formatTitle: (t) => `แปลงร่างเป็นบอส ${t} ครั้ง`,
   },
   {
     type: 'ramp_stunt',

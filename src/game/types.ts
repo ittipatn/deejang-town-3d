@@ -13,7 +13,7 @@ export type ShopItemId =
   | 'star_blaster'
   | 'heal_potion';
 
-export type BlackMarketItemId = 'smoke_bomb' | 'sneaky_boots' | 'shadow_form' | 'banana_trap';
+export type BlackMarketItemId = 'smoke_bomb' | 'sneaky_boots' | 'banana_trap';
 
 export type ConsumableId = 'water_blaster' | 'star_blaster' | 'stop_sign' | 'smoke_bomb' | 'banana_trap' | 'heal_potion';
 
@@ -22,8 +22,6 @@ export interface ConsumablePackDef {
   maxStack: number;
   unit: string;
 }
-
-export type HeroFormId = 'hulk' | 'quicksilver' | 'gravity' | 'ninja' | 'shadow';
 
 export type SkillUpgradeId = 'power' | 'speed' | 'fever' | 'fortune' | 'pet_attack' | 'max_hearts';
 
@@ -133,14 +131,22 @@ export interface BlackMarketItemDef {
   consumable?: ConsumablePackDef;
 }
 
-export interface HeroFormDef {
-  id: HeroFormId;
+export interface BossFormDef {
+  type: BossType;
   key: string;
   icon: string;
   name: string;
-  role: string;
+  skillName: string;
+  skillDesc: string;
+  passiveDesc: string;
   color: string;
-  description: string;
+  speedMult: number;
+  damageMult: number;
+  jumpPower: number;
+  superArmor: boolean;
+  doubleJump: boolean;
+  farmMult: number;
+  skillCooldown: number;
 }
 
 export interface SkillUpgradeDef {
@@ -190,7 +196,7 @@ export interface ActiveQuest {
 
 export type WeatherType = 'sunny' | 'sakura' | 'rain' | 'rainbow';
 
-export type BossType = 'bandit' | 'snake' | 'spider' | 'bear';
+export type BossType = 'bandit' | 'snake' | 'spider' | 'bear' | 'mech' | 'dragon' | 'yeti' | 'shark' | 'phantom';
 
 export interface BossTypeMeta {
   type: BossType;
@@ -200,36 +206,237 @@ export interface BossTypeMeta {
   beaconColor: number;
 }
 
-export const BOSS_TYPE_ORDER: BossType[] = ['bandit', 'snake', 'spider', 'bear'];
+export const BOSS_TYPE_ORDER: BossType[] = [
+  'bandit',
+  'snake',
+  'spider',
+  'bear',
+  'mech',
+  'dragon',
+  'yeti',
+  'shark',
+  'phantom',
+];
 
 export const BOSS_TYPE_META: Record<BossType, BossTypeMeta> = {
   bandit: {
     type: 'bandit',
     icon: '🎩',
     name: 'หัวหน้าจอมโจรทักซิโด้',
-    dodgeHint: 'กระโดด [Space] หลบวงคลื่นสีแดง!',
+    dodgeHint: 'กระโดดหลบทุบ 3 จังหวะ + หลบพุ่งและฝนระเบิด!',
     beaconColor: 0xa855f7,
   },
   snake: {
     type: 'snake',
     icon: '🐍',
     name: 'พญางูจงอางยักษ์',
-    dodgeHint: 'หลบออกด้านข้าง! ระวังท่าพุ่งฉกเส้นตรง!',
+    dodgeHint: 'หลบข้างพุ่งฉก 3 จังหวะ + ระวังลูกพิษและบ่อพิษ!',
     beaconColor: 0x22c55e,
   },
   spider: {
     type: 'spider',
     icon: '🕷️',
     name: 'ราชินีแมงมุมยักษ์',
-    dodgeHint: 'อย่าเหยียบใยเหนียว + เข้าวงในหลบวงแหวน!',
+    dodgeHint: 'เข้าวงใน→ออกวงนอกสลับจังหวะ + หลบใยและกระโดดตะครุบ!',
     beaconColor: 0x9333ea,
   },
   bear: {
     type: 'bear',
     icon: '🐻',
     name: 'หมีคลั่งจอมพลัง',
-    dodgeHint: 'วิ่งหนีพายุหมุน รอหมีมึนหัวแล้วค่อยสวน!',
+    dodgeHint: 'หนีพายุหมุน + กระโดดหลบกระทืบ 3 จังหวะขยายวง!',
     beaconColor: 0xf97316,
+  },
+  mech: {
+    type: 'mech',
+    icon: '🤖',
+    name: 'หุ่นยนต์ยักษ์เมกะบอท',
+    dodgeHint: 'หลบเลเซอร์ 3 จังหวะ + ฝนจรวด + ลูกพลาสม่า 8 ทิศ!',
+    beaconColor: 0x38bdf8,
+  },
+  dragon: {
+    type: 'dragon',
+    icon: '🔥',
+    name: 'ราชามังกรเพลิงยักษ์',
+    dodgeHint: 'หลบโฉบไฟ 3 จังหวะ + ฝนอุกกาบาต + วงแหวนเพลิง!',
+    beaconColor: 0xef4444,
+  },
+  yeti: {
+    type: 'yeti',
+    icon: '❄️',
+    name: 'เยติหิมะคลั่ง',
+    dodgeHint: 'กระโดดหลบทุบน้ำแข็ง 3 จังหวะ + พายุหิมะ + หอกน้ำแข็ง!',
+    beaconColor: 0x06b6d4,
+  },
+  shark: {
+    type: 'shark',
+    icon: '🦈',
+    name: 'ฉลามบกจอมเขมือบ',
+    dodgeHint: 'หลบพุ่งงับ 3 จังหวะสุดไว + กระโดดงับ + พายุน้ำวน!',
+    beaconColor: 0x2563eb,
+  },
+  phantom: {
+    type: 'phantom',
+    icon: '👻',
+    name: 'จักรพรรดิวิญญาณเงา',
+    dodgeHint: 'แหวนสลับ 2 จังหวะ + กระสุนวิญญาณ 10 ทิศ + ฝนคำสาป!',
+    beaconColor: 0xec4899,
+  },
+};
+
+export const BOSS_FORM_DEFS: Record<BossType, BossFormDef> = {
+  bandit: {
+    type: 'bandit',
+    key: '1',
+    icon: '🎩',
+    name: 'จอมโจรทักซิโด้',
+    skillName: 'ทุบคลื่น + ฝนระเบิด',
+    skillDesc: 'ทุบคลื่นกระแทกวงกว้าง + ทิ้งระเบิด 4 ลูกรอบตัว!',
+    passiveDesc: 'ดูดเงินไกล 18 ม. + แต้มความดี x1.35',
+    color: '#a855f7',
+    speedMult: 1.2,
+    damageMult: 1.65,
+    jumpPower: 12.2,
+    superArmor: false,
+    doubleJump: false,
+    farmMult: 1.35,
+    skillCooldown: 2.6,
+  },
+  snake: {
+    type: 'snake',
+    key: '2',
+    icon: '🐍',
+    name: 'พญางูจงอาง',
+    skillName: 'พุ่งฉก + พ่นพิษ 8 ทิศ',
+    skillDesc: 'พุ่งฉกสายฟ้าทะลวงศัตรู + พ่นลูกพิษ 8 ทิศ!',
+    passiveDesc: 'วิ่งเร็ว +35% + กันใยหนืด',
+    color: '#22c55e',
+    speedMult: 1.35,
+    damageMult: 1.6,
+    jumpPower: 11.4,
+    superArmor: false,
+    doubleJump: false,
+    farmMult: 1.0,
+    skillCooldown: 2.3,
+  },
+  spider: {
+    type: 'spider',
+    key: '3',
+    icon: '🕷️',
+    name: 'ราชินีแมงมุม',
+    skillName: 'แหวนใยสตั๊นยักษ์',
+    skillDesc: 'ระเบิดแหวนใย 7.5 ม. สตั๊นศัตรูรอบทิศ + พุ่งตะครุบ!',
+    passiveDesc: 'กระโดด 2 ชั้น (Double Jump) พริ้วสุดๆ',
+    color: '#9333ea',
+    speedMult: 1.25,
+    damageMult: 1.6,
+    jumpPower: 12.4,
+    superArmor: false,
+    doubleJump: true,
+    farmMult: 1.0,
+    skillCooldown: 2.5,
+  },
+  bear: {
+    type: 'bear',
+    key: '4',
+    icon: '🐻',
+    name: 'หมีคลั่งจอมพลัง',
+    skillName: 'พายุหมุนหมีคลั่ง',
+    skillDesc: 'ปั่นพายุหมุนซัดศัตรูปลิวต่อเนื่อง 2.4 วิ!',
+    passiveDesc: 'Super Armor อมตะไม่กระเด็น + ตีแรง x2.0',
+    color: '#f97316',
+    speedMult: 1.12,
+    damageMult: 2.0,
+    jumpPower: 13.0,
+    superArmor: true,
+    doubleJump: false,
+    farmMult: 1.0,
+    skillCooldown: 3.2,
+  },
+  mech: {
+    type: 'mech',
+    key: '5',
+    icon: '🤖',
+    name: 'เมกะบอท',
+    skillName: 'พลาสม่า 8 ทิศ + จรวด',
+    skillDesc: 'ยิงลูกพลาสม่า 8 ทิศ + ปล่อยฝนจรวด 5 ลูกรอบตัว!',
+    passiveDesc: 'เกราะเหล็ก Super Armor + ตีแรง x1.8',
+    color: '#38bdf8',
+    speedMult: 1.18,
+    damageMult: 1.8,
+    jumpPower: 12.4,
+    superArmor: true,
+    doubleJump: false,
+    farmMult: 1.0,
+    skillCooldown: 2.8,
+  },
+  dragon: {
+    type: 'dragon',
+    key: '6',
+    icon: '🔥',
+    name: 'ราชามังกรเพลิง',
+    skillName: 'โฉบไฟ + ฝนอุกกาบาต',
+    skillDesc: 'บินโฉบไฟพุ่งชน + เรียกอุกกาบาตเพลิง 6 ลูกถล่ม!',
+    passiveDesc: 'วิ่งเร็ว +25% + บินกระโดด 2 ชั้น + ตีแรง x1.85',
+    color: '#ef4444',
+    speedMult: 1.25,
+    damageMult: 1.85,
+    jumpPower: 13.4,
+    superArmor: false,
+    doubleJump: true,
+    farmMult: 1.1,
+    skillCooldown: 2.8,
+  },
+  yeti: {
+    type: 'yeti',
+    key: '7',
+    icon: '❄️',
+    name: 'เยติหิมะคลั่ง',
+    skillName: 'ทุบน้ำแข็ง + หอก 8 ทิศ',
+    skillDesc: 'กระทืบแผ่นดินไหวแช่แข็ง + ยิงหอกน้ำแข็ง 8 ทิศ!',
+    passiveDesc: 'เกราะน้ำแข็ง Super Armor + ตีแรง x1.85',
+    color: '#06b6d4',
+    speedMult: 1.15,
+    damageMult: 1.85,
+    jumpPower: 12.6,
+    superArmor: true,
+    doubleJump: false,
+    farmMult: 1.0,
+    skillCooldown: 2.6,
+  },
+  shark: {
+    type: 'shark',
+    key: '8',
+    icon: '🦈',
+    name: 'ฉลามบกจอมเขมือบ',
+    skillName: 'พุ่งงับทะลวง + น้ำวน',
+    skillDesc: 'พุ่งครีบความเร็วสูง 34 ม./วิ + ระเบิดน้ำวนรอบตัว!',
+    passiveDesc: 'เร็วสุดในเกม +50% ไม่เสียพลังวิ่ง!',
+    color: '#2563eb',
+    speedMult: 1.5,
+    damageMult: 1.75,
+    jumpPower: 12.0,
+    superArmor: false,
+    doubleJump: false,
+    farmMult: 1.0,
+    skillCooldown: 2.1,
+  },
+  phantom: {
+    type: 'phantom',
+    key: '9',
+    icon: '👻',
+    name: 'วิญญาณเงา',
+    skillName: 'กระสุน 10 ทิศ + คำสาป',
+    skillDesc: 'ยิงกระสุนวิญญาณ 10 ทิศ + ระเบิดวงคำสาป 7 ม.!',
+    passiveDesc: 'ล่องลอยไว +30% + Double Jump + ตีรัวคริติคอล',
+    color: '#ec4899',
+    speedMult: 1.3,
+    damageMult: 1.75,
+    jumpPower: 12.8,
+    superArmor: false,
+    doubleJump: true,
+    farmMult: 1.2,
+    skillCooldown: 2.5,
   },
 };
 
@@ -271,7 +478,8 @@ export interface SaveData {
   unlockedPets: PetId[];
   equippedPets: PetId[];
   appearance: CharacterAppearance;
-  selectedForm: HeroFormId;
+  unlockedBossForms: BossType[];
+  selectedBossForm: BossType | null;
   questsCompleted: number;
   unlockedAchievements: AchievementId[];
   bestRaceTime: number | null;

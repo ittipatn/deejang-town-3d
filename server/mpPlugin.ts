@@ -31,11 +31,12 @@ interface PlayerRoomState {
   drivingCar: boolean;
   carColor: number;
   appearance?: { gender: string; hairStyle: string; hairColor: number; shirtColor: number };
+  skillLevels?: Record<string, number>;
 }
 
 interface SharedBossState {
   bossId: string;
-  bossType: 'bandit' | 'snake' | 'spider' | 'bear';
+  bossType: 'bandit' | 'snake' | 'spider' | 'bear' | 'mech' | 'dragon' | 'yeti' | 'shark' | 'phantom';
   level: number;
   hp: number;
   maxHp: number;
@@ -62,7 +63,17 @@ interface ClientConn {
   state: PlayerRoomState;
 }
 
-const BOSS_TYPES: SharedBossState['bossType'][] = ['bandit', 'snake', 'spider', 'bear'];
+const BOSS_TYPES: SharedBossState['bossType'][] = [
+  'bandit',
+  'snake',
+  'spider',
+  'bear',
+  'mech',
+  'dragon',
+  'yeti',
+  'shark',
+  'phantom',
+];
 const POWERUP_TYPES = ['speed', 'thunder', 'shield', 'magnet', 'fever'] as const;
 const POWERUP_SPOTS: [number, number][] = [
   [0, 10],
@@ -169,6 +180,7 @@ export function multiplayerWsPlugin(): Plugin {
             hairColor: 0x3b2314,
             shirtColor: 0x38bdf8,
           };
+          c.state.skillLevels = { power: 0, speed: 0, fever: 0, fortune: 0, pet_attack: 0, max_hearts: 0 };
         }
 
         for (const r of roomsSeen) {
@@ -375,6 +387,7 @@ export function multiplayerWsPlugin(): Plugin {
                 drivingCar: Boolean(s.drivingCar),
                 carColor: Number(s.carColor ?? 0x38bdf8),
                 appearance: s.appearance ?? conn.state.appearance,
+                skillLevels: s.skillLevels ?? conn.state.skillLevels,
               };
               broadcastToRoom(conn.room, { type: 'player_state', player: conn.state }, id);
             } else if (type === 'spawn_room_boss') {
@@ -384,8 +397,8 @@ export function multiplayerWsPlugin(): Plugin {
               roomNextBossLevel.set(conn.room, level);
               const roomPlayers = Math.max(1, getRoomClients(conn.room).length);
               const bossType = BOSS_TYPES[(level - 1) % BOSS_TYPES.length];
-              const maxHp = Math.round((22 + level * 11) * (1 + (roomPlayers - 1) * 0.6));
-              const rewardBase = 190 + level * 80;
+              const maxHp = Math.round((30 + level * 15) * (1 + (roomPlayers - 1) * 0.65));
+              const rewardBase = 230 + level * 95;
               const bossSpawns: [number, number][] = [
                 [0, -14],
                 [-12, 84],

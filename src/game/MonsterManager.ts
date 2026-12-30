@@ -393,7 +393,7 @@ export class MonsterManager {
   }
 
   handlePlayerPunch(payload: PunchHitPayload, playerPos: THREE.Vector3): boolean {
-    const prefix = payload.comboStep === 3 ? 'UPPERCUT!' : payload.activeForm === 'hulk' ? 'SMASH!' : 'POW!';
+    const prefix = payload.comboStep === 3 ? 'UPPERCUT!' : payload.activeForm !== null ? 'BOSS SMASH!' : 'POW!';
     return this.damageMonsterAt(
       payload.hitOrigin,
       payload.radius,

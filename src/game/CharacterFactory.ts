@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FaceMood, getFaceTexture, toonMat } from './ToonMaterials';
-import { CharacterAppearance, HatId, HeroFormId, PetId } from './types';
+import { CharacterAppearance, HatId, PetId, SkillUpgradeId } from './types';
 
 export type CharacterArchetype = 'player' | 'civilian' | 'elder' | 'kid' | 'police' | 'thief' | 'boss';
 
@@ -37,14 +37,13 @@ export interface SDCharacterRig {
   headKitten?: THREE.Group;
   streakAura?: THREE.Mesh;
   hatSlot?: THREE.Group;
-  formAura?: THREE.Group;
   umbrella?: THREE.Group;
   setMood: (mood: FaceMood) => void;
   setDizzy: (active: boolean) => void;
   setHat?: (hat: HatId) => void;
-  setHeroFormVisual?: (form: HeroFormId | null) => void;
   setHeldGun?: (kind: 'water' | 'star' | null) => void;
   setAppearance?: (app: CharacterAppearance) => void;
+  setSkillVisuals?: (skills: Partial<Record<SkillUpgradeId, number>>) => void;
   animate: (
     dt: number,
     speedRatio: number,
@@ -109,12 +108,15 @@ export function createCuteKitten(furColor = 0xfb923c): THREE.Group {
   return g;
 }
 
-export function createCompanionPet(petId: PetId): THREE.Group | null {
+export function createCompanionPet(petId: PetId, level = 0): THREE.Group | null {
   if (petId === 'none') return null;
   const g = new THREE.Group();
+  const lv = Math.max(0, Math.min(6, Math.floor(level)));
+  const isEvo1 = lv >= 2; // Evolved Hero Beast!
+  const isEvo2 = lv >= 4; // Mythic Alpha Beast!
 
   if (petId === 'shiba') {
-    const fur = toonMat(0xf59e0b);
+    const fur = toonMat(isEvo2 ? 0xfbbf24 : 0xf59e0b, isEvo2 ? { emissive: 0xd97706, emissiveIntensity: 0.2 } : undefined);
     const cream = toonMat(0xfffbeb);
     const dark = toonMat(0x1e293b);
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), fur);
@@ -130,15 +132,18 @@ export function createCompanionPet(petId: PetId): THREE.Group | null {
     snout.position.set(0, 0.61, 0.54);
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), dark);
     nose.position.set(0, 0.65, 0.67);
-    const bandana = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.055, 8, 14), toonMat(0xef4444));
+    const bandana = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.055, 8, 14), toonMat(isEvo2 ? 0xfacc15 : 0xef4444));
     bandana.rotation.x = Math.PI / 2;
     bandana.position.set(0, 0.5, 0.16);
     g.add(body, belly, head, snout, nose, bandana);
     for (const sx of [-0.14, 0.14]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 4), fur);
-      ear.position.set(sx * 1.3, 0.99, 0.22);
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.11, isEvo1 ? 0.32 : 0.24, 4), fur);
+      ear.position.set(sx * 1.3, isEvo1 ? 1.03 : 0.99, 0.22);
       ear.rotation.z = sx > 0 ? -0.25 : 0.25;
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), dark);
+      const eye = new THREE.Mesh(
+        new THREE.SphereGeometry(0.05, 8, 8),
+        isEvo2 ? toonMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.9 }) : dark
+      );
       eye.position.set(sx, 0.72, 0.54);
       g.add(ear, eye);
     }
@@ -146,22 +151,43 @@ export function createCompanionPet(petId: PetId): THREE.Group | null {
     tail.position.set(0, 0.56, -0.42);
     tail.rotation.y = Math.PI / 2;
     g.add(tail);
+
+    if (isEvo1) {
+      // Heroic flowing red/gold mini cape!
+      const petCape = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.48, 0.52),
+        toonMat(isEvo2 ? 0xfacc15 : 0xef4444, { side: THREE.DoubleSide })
+      );
+      petCape.position.set(0, 0.52, -0.35);
+      petCape.rotation.x = 0.65;
+      g.add(petCape);
+    }
   } else if (petId === 'lucky_cat') {
-    const cat = createCuteKitten(0xffffff);
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.045, 8, 14), toonMat(0xef4444));
+    const cat = createCuteKitten(isEvo2 ? 0xfef08a : 0xffffff);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.045, 8, 14), toonMat(isEvo1 ? 0xfacc15 : 0xef4444));
     collar.rotation.x = Math.PI / 2;
     collar.position.set(0, 0.42, 0.12);
     const bell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.075, 8, 8),
-      toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.4 })
+      new THREE.SphereGeometry(isEvo1 ? 0.1 : 0.075, 8, 8),
+      toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: isEvo1 ? 0.75 : 0.4 })
     );
     bell.position.set(0, 0.38, 0.32);
     cat.scale.setScalar(1.15);
     g.add(cat, collar, bell);
+    if (isEvo1) {
+      // Floating Lucky Gold Coin Emblem above cat!
+      const coin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.05, 14),
+        toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.75 })
+      );
+      coin.rotation.x = Math.PI / 2;
+      coin.position.set(0, 1.12, 0.05);
+      g.add(coin);
+    }
   } else if (petId === 'owl') {
-    const brown = toonMat(0x92400e);
+    const brown = toonMat(isEvo2 ? 0x6366f1 : 0x92400e, isEvo2 ? { emissive: 0x4338ca, emissiveIntensity: 0.25 } : undefined);
     const cream = toonMat(0xfef3c7);
-    const gold = toonMat(0xfacc15);
+    const gold = toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: isEvo1 ? 0.5 : 0 });
     const dark = toonMat(0x1e293b);
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 12), brown);
     body.scale.set(1, 1.15, 0.95);
@@ -174,18 +200,24 @@ export function createCompanionPet(petId: PetId): THREE.Group | null {
     beak.position.set(0, 1.18, 0.38);
     g.add(body, belly, beak);
     for (const sx of [-0.14, 0.14]) {
-      const eyeRing = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), cream);
+      const eyeRing = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), isEvo1 ? gold : cream);
       eyeRing.position.set(sx, 1.26, 0.28);
-      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), dark);
+      const pupil = new THREE.Mesh(
+        new THREE.SphereGeometry(0.055, 8, 8),
+        isEvo2 ? toonMat(0x38bdf8, { emissive: 0x38bdf8, emissiveIntensity: 0.9 }) : dark
+      );
       pupil.position.set(sx, 1.26, 0.37);
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.1, 0.26), brown);
-      wing.position.set(sx * 3.1, 1.14, -0.02);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(isEvo1 ? 0.62 : 0.45, 0.1, 0.3), isEvo2 ? gold : brown);
+      wing.position.set(sx * (isEvo1 ? 3.5 : 3.1), 1.14, -0.02);
       wing.name = sx < 0 ? 'wing_l' : 'wing_r';
       g.add(eyeRing, pupil, wing);
     }
   } else if (petId === 'mini_dragon') {
-    const teal = toonMat(0x10b981, { emissive: 0x059669, emissiveIntensity: 0.2 });
-    const gold = toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.35 });
+    const teal = toonMat(isEvo2 ? 0xf59e0b : 0x10b981, {
+      emissive: isEvo2 ? 0xd97706 : 0x059669,
+      emissiveIntensity: isEvo2 ? 0.4 : 0.2,
+    });
+    const gold = toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: isEvo1 ? 0.7 : 0.35 });
     const dark = toonMat(0x0f172a);
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), teal);
     body.scale.set(0.95, 0.9, 1.35);
@@ -193,27 +225,64 @@ export function createCompanionPet(petId: PetId): THREE.Group | null {
     body.castShadow = true;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), teal);
     head.position.set(0, 1.42, 0.3);
-    const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 6), gold);
-    hornL.position.set(-0.14, 1.72, 0.24);
+    const hornLen = isEvo2 ? 0.42 : isEvo1 ? 0.32 : 0.24;
+    const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.07, hornLen, 6), gold);
+    hornL.position.set(-0.15, 1.72 + (hornLen - 0.24) * 0.4, 0.24);
     hornL.rotation.z = 0.25;
     const hornR = hornL.clone();
-    hornR.position.x = 0.14;
+    hornR.position.x = 0.15;
     hornR.rotation.z = -0.25;
     const flame = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.14, 0),
-      toonMat(0xf97316, { emissive: 0xef4444, emissiveIntensity: 0.7 })
+      new THREE.OctahedronGeometry(isEvo2 ? 0.24 : isEvo1 ? 0.18 : 0.14, 0),
+      toonMat(0xf97316, { emissive: 0xef4444, emissiveIntensity: 0.85 })
     );
-    flame.position.set(0, 1.18, -0.58);
+    flame.position.set(0, 1.18, -0.62);
     g.add(body, head, hornL, hornR, flame);
     for (const sx of [-0.12, 0.12]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), dark);
+      const eye = new THREE.Mesh(
+        new THREE.SphereGeometry(0.055, 8, 8),
+        isEvo2 ? toonMat(0x38bdf8, { emissive: 0x38bdf8, emissiveIntensity: 1.0 }) : dark
+      );
       eye.position.set(sx, 1.46, 0.56);
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.32), gold);
-      wing.position.set(sx * 3.8, 1.28, -0.05);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(isEvo2 ? 0.82 : isEvo1 ? 0.68 : 0.55, 0.08, 0.36), gold);
+      wing.position.set(sx * (isEvo1 ? 4.3 : 3.8), 1.28, -0.05);
       wing.name = sx < 0 ? 'wing_l' : 'wing_r';
       g.add(eye, wing);
     }
   }
+
+  // Mythic Alpha Evolution (Lv.4–6): Golden Crown + Orbiting Energy Aura Ring!
+  if (isEvo2) {
+    const aura = new THREE.Group();
+    aura.name = 'pet_aura';
+    const isFlying = petId === 'owl' || petId === 'mini_dragon';
+    aura.position.y = isFlying ? 1.15 : 0.45;
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.62, 0.04, 8, 22),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.75 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    aura.add(ring);
+    const shardMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2;
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), shardMat);
+      shard.position.set(Math.cos(ang) * 0.64, 0.08, Math.sin(ang) * 0.64);
+      aura.add(shard);
+    }
+    g.add(aura);
+
+    // Tiny gleaming Mythic Crown on top of head!
+    const crown = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.11, 0.14, 6),
+      toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.75 })
+    );
+    crown.position.set(0, isFlying ? 1.78 : 1.08, petId === 'shiba' ? 0.25 : 0.15);
+    g.add(crown);
+  }
+
+  // Grow bigger with every pet_attack level! (1.0x at Lv.0 -> 1.84x at Lv.6!)
+  g.scale.setScalar(1 + lv * 0.14);
   return g;
 }
 
@@ -411,8 +480,6 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
   const shirtMat = toonMat(shirtColor);
   const pantsMat = toonMat(pantsColor);
   const hairMat = toonMat(hairColor);
-  let origShirt = shirtColor;
-  let origHair = hairColor;
   const shoeMat = toonMat(opts.archetype === 'player' ? 0xef4444 : opts.archetype === 'boss' ? 0xfacc15 : 0x334155);
   const whiteMat = toonMat(0xffffff);
 
@@ -620,6 +687,121 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     umbrella.position.set(0, -0.3, 0.16);
     umbrella.visible = false;
     rightArmData.group.add(umbrella);
+  }
+
+  let speedLightningGroup: THREE.Group | undefined;
+  let feverCoreGroup: THREE.Group | undefined;
+  let fortuneStarsGroup: THREE.Group | undefined;
+  let heartArmorGroup: THREE.Group | undefined;
+  let powerMuscleL: THREE.Group | undefined;
+  let powerMuscleR: THREE.Group | undefined;
+
+  if (opts.archetype === 'player') {
+    // 💪 Power Skill Visual: Visible Shoulder/Bicep Muscles & Golden Wristbands on Arms!
+    const buildArmMuscle = (side: -1 | 1) => {
+      const mg = new THREE.Group();
+      const delt = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 10), shirtMat);
+      delt.position.set(side * 0.04, 0.02, 0);
+      delt.castShadow = true;
+      const bicep = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), shirtMat);
+      bicep.position.set(side * 0.03, -0.16, 0.03);
+      const wrist = new THREE.Mesh(
+        new THREE.TorusGeometry(0.14, 0.038, 6, 12),
+        toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.65 })
+      );
+      wrist.rotation.x = Math.PI / 2;
+      wrist.position.set(0, -0.32, 0);
+      wrist.name = 'power_wrist';
+      wrist.visible = false;
+      mg.add(delt, bicep, wrist);
+      mg.visible = false;
+      return mg;
+    };
+    powerMuscleL = buildArmMuscle(-1);
+    powerMuscleR = buildArmMuscle(1);
+    leftArmData.group.add(powerMuscleL);
+    rightArmData.group.add(powerMuscleR);
+
+    // 💨 Speed Skill Visual: Crackling Electric Blue Lightning Zig-Zag Bolts around body/feet!
+    speedLightningGroup = new THREE.Group();
+    const boltMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const boltCoreMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+    for (let i = 0; i < 6; i++) {
+      const bolt = new THREE.Group();
+      const ang = (i / 6) * Math.PI * 2;
+      const rad = 0.66 + (i % 2) * 0.14;
+      const seg1 = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.36, 0.055), boltMat);
+      seg1.rotation.z = 0.42;
+      seg1.position.set(0, 0.16, 0);
+      const seg2 = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.34, 0.055), boltCoreMat);
+      seg2.rotation.z = -0.45;
+      seg2.position.set(0.07, -0.06, 0);
+      const seg3 = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.28, 0.045), boltMat);
+      seg3.rotation.z = 0.38;
+      seg3.position.set(0.02, -0.26, 0);
+      bolt.add(seg1, seg2, seg3);
+      bolt.position.set(Math.cos(ang) * rad, 0.48 + (i % 3) * 0.34, Math.sin(ang) * rad);
+      bolt.visible = false;
+      speedLightningGroup.add(bolt);
+    }
+    speedLightningGroup.visible = false;
+    root.add(speedLightningGroup);
+
+    // ⚡ Fever Skill Visual: Glowing Arc Reactor Core on Hero Chest!
+    feverCoreGroup = new THREE.Group();
+    feverCoreGroup.position.set(0, 0.96, 0.36);
+    const coreGem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 0.06, 12),
+      toonMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 1.1 })
+    );
+    coreGem.rotation.x = Math.PI / 2;
+    const coreRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.16, 0.026, 6, 16),
+      toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.85 })
+    );
+    coreRing.name = 'fever_ring';
+    coreRing.visible = false;
+    feverCoreGroup.add(coreGem, coreRing);
+    feverCoreGroup.visible = false;
+    bodyGroup.add(feverCoreGroup);
+
+    // 🍀 Fortune Skill Visual: Orbiting Golden Lucky Stars!
+    fortuneStarsGroup = new THREE.Group();
+    fortuneStarsGroup.position.y = 1.42;
+    const luckMat = toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.85 });
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI * 2;
+      const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), luckMat);
+      star.position.set(Math.cos(ang) * 0.92, (i % 2) * 0.15, Math.sin(ang) * 0.92);
+      star.visible = false;
+      fortuneStarsGroup.add(star);
+    }
+    fortuneStarsGroup.visible = false;
+    root.add(fortuneStarsGroup);
+
+    // 💖 Max Hearts Skill Visual: Golden Heart Armor Pauldrons & Radiant Halo!
+    heartArmorGroup = new THREE.Group();
+    const armorGold = toonMat(0xfacc15, { emissive: 0xd97706, emissiveIntensity: 0.45 });
+    const armorRuby = toonMat(0xf43f5e, { emissive: 0xe11d48, emissiveIntensity: 0.75 });
+    const chestHeart = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), armorRuby);
+    chestHeart.position.set(0, 1.15, 0.36);
+    chestHeart.scale.set(1.1, 1.1, 0.45);
+    chestHeart.name = 'ha_lv1';
+    const pauldronL = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), armorGold);
+    pauldronL.position.set(-0.46, 1.24, 0);
+    pauldronL.name = 'ha_lv2_l';
+    const pauldronR = pauldronL.clone();
+    pauldronR.position.x = 0.46;
+    pauldronR.name = 'ha_lv2_r';
+    const backHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.55, 0.045, 8, 22),
+      toonMat(0xf43f5e, { emissive: 0xfacc15, emissiveIntensity: 0.75 })
+    );
+    backHalo.position.set(0, 1.38, -0.36);
+    backHalo.name = 'ha_lv3';
+    heartArmorGroup.add(chestHeart, pauldronL, pauldronR, backHalo);
+    heartArmorGroup.visible = false;
+    bodyGroup.add(heartArmorGroup);
   }
 
   let stopSignProp: THREE.Group | undefined;
@@ -831,128 +1013,19 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     }
   }
 
-  // --- Player Wearable Hat Slot & Hero Form Aura ---
+  // --- Player Wearable Hat Slot ---
   let hatSlot: THREE.Group | undefined;
-  let formAura: THREE.Group | undefined;
   let setHat: ((hat: HatId) => void) | undefined;
-  let setHeroFormVisual: ((form: HeroFormId | null) => void) | undefined;
 
   if (opts.archetype === 'player') {
     hatSlot = new THREE.Group();
     headGroup.add(hatSlot);
-
-    formAura = new THREE.Group();
-    const outerRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.85, 1.25, 28),
-      new THREE.MeshBasicMaterial({
-        color: 0x22c55e,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.72,
-      })
-    );
-    outerRing.rotation.x = -Math.PI / 2;
-    outerRing.position.y = 0.1;
-    outerRing.name = 'aura_ring';
-    formAura.add(outerRing);
-
-    const orbGroup = new THREE.Group();
-    orbGroup.name = 'aura_orbs';
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2;
-      const orb = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.14, 0),
-        new THREE.MeshBasicMaterial({ color: 0xfacc15 })
-      );
-      orb.position.set(Math.cos(ang) * 1.05, 1.05 + (i % 2) * 0.55, Math.sin(ang) * 1.05);
-      orbGroup.add(orb);
-    }
-    formAura.add(orbGroup);
-    formAura.visible = false;
-    root.add(formAura);
-
-    const origSkin = skinColor;
-    const origPants = pantsColor;
 
     setHat = (hat: HatId) => {
       if (!hatSlot) return;
       while (hatSlot.children.length > 0) hatSlot.remove(hatSlot.children[0]);
       const mesh = buildHatMesh(hat);
       if (mesh) hatSlot.add(mesh);
-    };
-
-    setHeroFormVisual = (form: HeroFormId | null) => {
-      if (!form) {
-        root.scale.setScalar(scale);
-        skinMat.color.setHex(origSkin);
-        shirtMat.color.setHex(origShirt);
-        shirtMat.emissive.setHex(0x000000);
-        pantsMat.color.setHex(origPants);
-        hairMat.color.setHex(origHair);
-        if (formAura) formAura.visible = false;
-        return;
-      }
-
-      if (formAura) formAura.visible = true;
-      const ring = formAura?.getObjectByName('aura_ring') as THREE.Mesh | undefined;
-      const orbs = formAura?.getObjectByName('aura_orbs') as THREE.Group | undefined;
-
-      if (form === 'hulk') {
-        // Giant Green Mega Smash Hero!
-        root.scale.setScalar(scale * 1.52);
-        skinMat.color.setHex(0x4ade80);
-        shirtMat.color.setHex(0x22c55e);
-        shirtMat.emissive.setHex(0x15803d);
-        shirtMat.emissiveIntensity = 0.22;
-        pantsMat.color.setHex(0x7e22ce);
-        hairMat.color.setHex(0x14532d);
-        if (ring) (ring.material as THREE.MeshBasicMaterial).color.setHex(0x22c55e);
-        orbs?.children.forEach((o) => ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0x4ade80));
-      } else if (form === 'quicksilver') {
-        // Electric Silver-Cyan Speedster!
-        root.scale.setScalar(scale * 1.05);
-        skinMat.color.setHex(origSkin);
-        shirtMat.color.setHex(0x38bdf8);
-        shirtMat.emissive.setHex(0x0284c7);
-        shirtMat.emissiveIntensity = 0.45;
-        pantsMat.color.setHex(0xe2e8f0);
-        hairMat.color.setHex(0xf1f5f9);
-        if (ring) (ring.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
-        orbs?.children.forEach((o) => ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0x7dd3fc));
-      } else if (form === 'gravity') {
-        // Radiant Golden Star Hero!
-        root.scale.setScalar(scale * 1.15);
-        skinMat.color.setHex(0xfff1d6);
-        shirtMat.color.setHex(0xfacc15);
-        shirtMat.emissive.setHex(0xf59e0b);
-        shirtMat.emissiveIntensity = 0.45;
-        pantsMat.color.setHex(0xffffff);
-        hairMat.color.setHex(0xfde047);
-        if (ring) (ring.material as THREE.MeshBasicMaterial).color.setHex(0xfacc15);
-        orbs?.children.forEach((o) => ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0xfef08a));
-      } else if (form === 'ninja') {
-        // Crimson & Magenta Phantom Ninja!
-        root.scale.setScalar(scale * 1.02);
-        skinMat.color.setHex(origSkin);
-        shirtMat.color.setHex(0x1e1b4b);
-        shirtMat.emissive.setHex(0xec4899);
-        shirtMat.emissiveIntensity = 0.35;
-        pantsMat.color.setHex(0x0f172a);
-        hairMat.color.setHex(0xf43f5e);
-        if (ring) (ring.material as THREE.MeshBasicMaterial).color.setHex(0xec4899);
-        orbs?.children.forEach((o) => ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0xf472b6));
-      } else if (form === 'shadow') {
-        // Dark Obsidian-Violet Anti-Hero (Venom-style)!
-        root.scale.setScalar(scale * 1.28);
-        skinMat.color.setHex(0x1e1b4b);
-        shirtMat.color.setHex(0x0f172a);
-        shirtMat.emissive.setHex(0x7c3aed);
-        shirtMat.emissiveIntensity = 0.55;
-        pantsMat.color.setHex(0x090d16);
-        hairMat.color.setHex(0x9333ea);
-        if (ring) (ring.material as THREE.MeshBasicMaterial).color.setHex(0x9333ea);
-        orbs?.children.forEach((o) => ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0xc084fc));
-      }
     };
   }
 
@@ -1018,14 +1091,6 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
       streakAura.rotation.z += dt * 2.5;
       const pulse = 1 + Math.sin(walkPhase * 1.4) * 0.1;
       streakAura.scale.setScalar(pulse);
-    }
-
-    if (formAura && formAura.visible) {
-      const orbs = formAura.getObjectByName('aura_orbs');
-      if (orbs) {
-        orbs.rotation.y += dt * 4.2;
-        orbs.position.y = Math.sin(walkPhase * 1.6) * 0.14;
-      }
     }
 
     if (dizzy) {
@@ -1129,9 +1194,96 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
       rightArmData.group.rotation.z = -0.15;
     }
 
+    // Animate Visible Skill Progression Effects!
+    if (speedLightningGroup && speedLightningGroup.visible) {
+      speedLightningGroup.rotation.y += dt * (4.5 + speedRatio * 7.5);
+      speedLightningGroup.children.forEach((bolt, i) => {
+        if (!bolt.visible) return;
+        bolt.position.y = 0.4 + Math.abs(Math.sin(walkPhase * 2.2 + i * 1.4)) * 0.95;
+        bolt.scale.setScalar(0.85 + Math.abs(Math.sin(walkPhase * 4.5 + i)) * 0.45);
+      });
+    }
+    if (fortuneStarsGroup && fortuneStarsGroup.visible) {
+      fortuneStarsGroup.rotation.y += dt * 1.9;
+      fortuneStarsGroup.children.forEach((st, i) => {
+        if (!st.visible) return;
+        st.rotation.y += dt * 4;
+        st.position.y = Math.sin(walkPhase * 1.4 + i * 2.1) * 0.18;
+      });
+    }
+    if (feverCoreGroup && feverCoreGroup.visible) {
+      const fRing = feverCoreGroup.getObjectByName('fever_ring');
+      if (fRing && fRing.visible) fRing.rotation.z += dt * 3.5;
+    }
+
     // Wave Cape (player or boss!)
     if (cape && cape.visible) {
       cape.rotation.x = 0.25 + speedRatio * 0.65 + Math.sin(walkPhase * 1.6) * 0.14;
+    }
+  };
+
+  const setSkillVisuals = (skills: Partial<Record<SkillUpgradeId, number>>) => {
+    const powerLv = Math.max(0, skills.power ?? 0);
+    const speedLv = Math.max(0, skills.speed ?? 0);
+    const feverLv = Math.max(0, skills.fever ?? 0);
+    const fortuneLv = Math.max(0, skills.fortune ?? 0);
+    const heartLv = Math.max(0, skills.max_hearts ?? 0);
+
+    // 💪 Power -> Bigger muscular arms, broader shoulders, and golden wristbands at Lv.5+!
+    const armBulk = 1 + powerLv * 0.065;
+    leftArmData.group.scale.set(armBulk, 1 + powerLv * 0.018, armBulk);
+    rightArmData.group.scale.set(armBulk, 1 + powerLv * 0.018, armBulk);
+    const chestBulk = 1 + powerLv * 0.032 + heartLv * 0.025;
+    torso.scale.set(chestBulk, 1 + heartLv * 0.025, chestBulk);
+    const armX = 0.44 + powerLv * 0.014;
+    leftArmData.group.position.x = -armX;
+    rightArmData.group.position.x = armX;
+
+    for (const pm of [powerMuscleL, powerMuscleR]) {
+      if (!pm) continue;
+      pm.visible = powerLv >= 1;
+      pm.scale.setScalar(0.82 + powerLv * 0.06);
+      const wrist = pm.getObjectByName('power_wrist');
+      if (wrist) wrist.visible = powerLv >= 5;
+    }
+
+    // 💨 Speed -> Crackling blue lightning bolts around body (more bolts as level increases!)
+    if (speedLightningGroup) {
+      speedLightningGroup.visible = speedLv >= 1;
+      const boltCount = speedLv >= 7 ? 6 : speedLv >= 4 ? 4 : speedLv >= 1 ? 2 : 0;
+      speedLightningGroup.children.forEach((b, i) => {
+        b.visible = i < boltCount;
+      });
+    }
+
+    // ⚡ Fever -> Glowing Arc Reactor on chest!
+    if (feverCoreGroup) {
+      feverCoreGroup.visible = feverLv >= 1;
+      feverCoreGroup.scale.setScalar(0.82 + feverLv * 0.055);
+      const fRing = feverCoreGroup.getObjectByName('fever_ring');
+      if (fRing) fRing.visible = feverLv >= 5;
+    }
+
+    // 🍀 Fortune -> Orbiting Golden Lucky Stars!
+    if (fortuneStarsGroup) {
+      fortuneStarsGroup.visible = fortuneLv >= 1;
+      const starCount = fortuneLv >= 7 ? 3 : fortuneLv >= 4 ? 2 : fortuneLv >= 1 ? 1 : 0;
+      fortuneStarsGroup.children.forEach((st, i) => {
+        st.visible = i < starCount;
+      });
+    }
+
+    // 💖 Max Hearts -> Golden Heart Armor Pauldrons & Radiant Halo!
+    if (heartArmorGroup) {
+      heartArmorGroup.visible = heartLv >= 1;
+      const lv1 = heartArmorGroup.getObjectByName('ha_lv1');
+      const lv2l = heartArmorGroup.getObjectByName('ha_lv2_l');
+      const lv2r = heartArmorGroup.getObjectByName('ha_lv2_r');
+      const lv3 = heartArmorGroup.getObjectByName('ha_lv3');
+      if (lv1) lv1.visible = heartLv >= 1;
+      if (lv2l) lv2l.visible = heartLv >= 2;
+      if (lv2r) lv2r.visible = heartLv >= 2;
+      if (lv3) lv3.visible = heartLv >= 3;
     }
   };
 
@@ -1154,9 +1306,6 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
   const setAppearance = (app: CharacterAppearance) => {
     shirtMat.color.setHex(app.shirtColor);
     hairMat.color.setHex(app.hairColor);
-    // Keep base colors synced so untransforming from Hero Form restores chosen colors!
-    origShirt = app.shirtColor;
-    origHair = app.hairColor;
     if (skirtMesh) skirtMesh.visible = app.gender === 'girl';
     if (girlLashGroup) girlLashGroup.visible = app.gender === 'girl';
 
@@ -1275,14 +1424,13 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     headKitten,
     streakAura,
     hatSlot,
-    formAura,
     umbrella,
     setMood,
     setDizzy,
     setHat,
-    setHeroFormVisual,
     setHeldGun,
     setAppearance,
+    setSkillVisuals,
     animate,
   };
 }

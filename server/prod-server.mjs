@@ -37,7 +37,7 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
-const BOSS_TYPES = ['bandit', 'snake', 'spider', 'bear'];
+const BOSS_TYPES = ['bandit', 'snake', 'spider', 'bear', 'mech', 'dragon', 'yeti', 'shark', 'phantom'];
 const POWERUP_TYPES = ['speed', 'thunder', 'shield', 'magnet', 'fever'];
 const POWERUP_SPOTS = [
   [0, 10],
@@ -172,6 +172,7 @@ function resetEntireServer() {
       hairColor: 0x3b2314,
       shirtColor: 0x38bdf8,
     };
+    c.state.skillLevels = { power: 0, speed: 0, fever: 0, fortune: 0, pet_attack: 0, max_hearts: 0 };
   }
 
   for (const r of roomsSeen) {
@@ -354,6 +355,7 @@ wss.on('connection', (ws) => {
           drivingCar: Boolean(s.drivingCar),
           carColor: Number(s.carColor ?? 0x38bdf8),
           appearance: s.appearance ?? conn.state.appearance,
+          skillLevels: s.skillLevels ?? conn.state.skillLevels,
         };
         broadcastToRoom(conn.room, { type: 'player_state', player: conn.state }, id);
       } else if (type === 'spawn_room_boss') {
@@ -363,8 +365,8 @@ wss.on('connection', (ws) => {
         roomNextBossLevel.set(conn.room, level);
         const roomPlayers = Math.max(1, getRoomClients(conn.room).length);
         const bossType = BOSS_TYPES[(level - 1) % BOSS_TYPES.length];
-        const maxHp = Math.round((22 + level * 11) * (1 + (roomPlayers - 1) * 0.6));
-        const rewardBase = 190 + level * 80;
+        const maxHp = Math.round((30 + level * 15) * (1 + (roomPlayers - 1) * 0.65));
+        const rewardBase = 230 + level * 95;
         const bossSpawns = [
           [0, -14],
           [-12, 84],

@@ -41,7 +41,7 @@ export class InputManager {
   onFireWaterBlaster?: () => void;
   onDropBanana?: () => void;
   onUseHealPotion?: () => void;
-  onSelectForm?: (index: 0 | 1 | 2 | 3 | 4) => void;
+  onSelectForm?: (index: number) => void;
   onActivateForm?: () => void;
   onToggleGacha?: () => void;
   onToggleShop?: () => void;
@@ -114,6 +114,10 @@ export class InputManager {
         if (code === 'Digit3') this.onSelectForm?.(2);
         if (code === 'Digit4') this.onSelectForm?.(3);
         if (code === 'Digit5') this.onSelectForm?.(4);
+        if (code === 'Digit6') this.onSelectForm?.(5);
+        if (code === 'Digit7') this.onSelectForm?.(6);
+        if (code === 'Digit8') this.onSelectForm?.(7);
+        if (code === 'Digit9') this.onSelectForm?.(8);
       }
       this.keys.add(code);
     });

@@ -1298,6 +1298,20 @@ body,
   cursor: not-allowed;
 }
 
+.hero-form-dock.active .transform-btn:not(:disabled) {
+  background: linear-gradient(135deg, #f43f5e, #f97316, #facc15);
+  color: #ffffff;
+  border-color: #fef08a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0 14px rgba(249, 115, 22, 0.75), 0 3px 0 #7c2d12;
+}
+
+.hero-form-dock.active .transform-btn:disabled {
+  background: rgba(255, 255, 255, 0.14);
+  color: #e9d5ff;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
 .pill-gacha {
   background: linear-gradient(135deg, #f59e0b, #ea580c);
 }

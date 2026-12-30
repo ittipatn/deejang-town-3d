@@ -2,17 +2,18 @@ import * as THREE from 'three';
 import {
   ActionPromptState,
   ActiveQuest,
+  BOSS_FORM_DEFS,
   BOSS_TYPE_META,
+  BOSS_TYPE_ORDER,
   BossType,
   getRankFromReputation,
-  HeroFormId,
   MinimapBlip,
   WeatherType,
   WorldLabel,
 } from '../game/types';
 import { ACHIEVEMENTS } from '../game/AchievementManager';
 import { SaveManager } from '../game/SaveManager';
-import { getHeroForm, HERO_FORMS, SHOP_ITEMS } from '../game/ShopSystem';
+import { SHOP_ITEMS } from '../game/ShopSystem';
 import { SpeechBubble } from '../game/NpcManager';
 import { EventBannerInfo } from '../game/MissionManager';
 import { LeaderboardEntry } from '../game/MultiplayerManager';
@@ -87,24 +88,25 @@ export class HudController {
   private tagEls = new Map<string, HTMLDivElement>();
   private speechEls = new Map<string, HTMLDivElement>();
   private lastPoints = Number.NaN;
-  private formButtons = new Map<HeroFormId, HTMLButtonElement>();
+  private formButtons = new Map<BossType, HTMLButtonElement>();
   onGadgetClick?: (
     action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'star_blaster' | 'smoke_bomb' | 'banana_trap' | 'heal_potion'
   ) => void;
 
-  initHeroForms(onSelect: (id: HeroFormId) => void, onActivate: () => void): void {
+  initHeroForms(onSelect: (id: BossType) => void, onActivate: () => void): void {
     this.formSelectorEl.innerHTML = '';
-    for (const f of HERO_FORMS) {
+    for (const bossType of BOSS_TYPE_ORDER) {
+      const f = BOSS_FORM_DEFS[bossType];
       const btn = document.createElement('button');
       btn.className = 'form-pill';
-      btn.title = `${f.name} (${f.role}): ${f.description}`;
+      btn.title = `${f.icon} บอส${f.name} [${f.key}]\nท่าไม้ตาย [C]/[V]: ${f.skillName} — ${f.skillDesc}\nติดตัว: ${f.passiveDesc}`;
       btn.innerHTML = `<span class="form-pill-icon">${f.icon}</span><span class="form-pill-key">[${f.key}]</span>`;
       btn.addEventListener('click', () => {
         btn.blur();
-        onSelect(f.id);
+        onSelect(bossType);
       });
       this.formSelectorEl.appendChild(btn);
-      this.formButtons.set(f.id, btn);
+      this.formButtons.set(bossType, btn);
     }
     this.transformBtn.addEventListener('click', () => {
       this.transformBtn.blur();
@@ -113,40 +115,54 @@ export class HudController {
   }
 
   updateHeroForms(
-    selectedForm: HeroFormId,
-    activeForm: HeroFormId | null,
+    unlockedBossForms: BossType[],
+    selectedForm: BossType | null,
+    activeForm: BossType | null,
     feverGauge: number,
     formTimer: number,
     formMaxDuration: number,
-    shadowUnlocked: boolean
+    bossSkillCooldown: number
   ): void {
     for (const [id, btn] of this.formButtons) {
-      const locked = id === 'shadow' && !shadowUnlocked;
+      const locked = !unlockedBossForms.includes(id);
       btn.classList.toggle('locked', locked);
       btn.classList.toggle('selected', !locked && id === (activeForm ?? selectedForm));
     }
 
-    const selDef = getHeroForm(selectedForm);
-    this.formDockEl.classList.toggle('ready', !activeForm && feverGauge >= 100);
+    const effectiveSelected = selectedForm ?? unlockedBossForms[0] ?? null;
+    this.formDockEl.classList.toggle('ready', !activeForm && effectiveSelected !== null && feverGauge >= 100);
     this.formDockEl.classList.toggle('active', activeForm !== null);
 
     if (activeForm) {
-      const actDef = getHeroForm(activeForm);
-      this.feverTitleEl.textContent = `${actDef.icon} ร่าง ${actDef.name}`;
+      const actDef = BOSS_FORM_DEFS[activeForm];
+      this.feverTitleEl.textContent = `${actDef.icon} ร่างบอส ${actDef.name}`;
       this.feverPctEl.textContent = `${Math.ceil(formTimer)} วิ`;
       this.feverFillEl.style.width = `${Math.max(0, (formTimer / formMaxDuration) * 100)}%`;
-      this.transformBtn.textContent = `✨ กำลังใช้งานพลังพิเศษ!`;
+      if (bossSkillCooldown > 0.05) {
+        this.transformBtn.textContent = `⏳ ท่าบอสพร้อมใน ${bossSkillCooldown.toFixed(1)} วิ`;
+        this.transformBtn.disabled = true;
+      } else {
+        this.transformBtn.textContent = `💥 [C]/[V] ใช้ท่า: ${actDef.skillName}!`;
+        this.transformBtn.disabled = false;
+      }
+    } else if (!effectiveSelected) {
+      const pct = Math.floor(feverGauge);
+      this.feverTitleEl.textContent = `👑 ไอเทมแปลงร่างบอส (${unlockedBossForms.length}/9)`;
+      this.feverPctEl.textContent = `${pct}%`;
+      this.feverFillEl.style.width = `${Math.min(100, pct)}%`;
+      this.transformBtn.textContent = `🔒 ปราบบอสเพื่อรับไอเทมแปลงร่างบอส!`;
       this.transformBtn.disabled = true;
     } else {
+      const selDef = BOSS_FORM_DEFS[effectiveSelected];
       const pct = Math.floor(feverGauge);
-      this.feverTitleEl.textContent = `⚡ แปลงร่าง: ${selDef.icon} ${selDef.name}`;
+      this.feverTitleEl.textContent = `👑 ร่างบอส (${unlockedBossForms.length}/9): ${selDef.icon} ${selDef.name}`;
       this.feverPctEl.textContent = `${pct}%`;
       this.feverFillEl.style.width = `${Math.min(100, pct)}%`;
       if (feverGauge >= 100) {
-        this.transformBtn.textContent = `⚡ กด [V] แปลงร่าง ${selDef.icon} เลย!`;
+        this.transformBtn.textContent = `👑 กด [V] แปลงร่าง ${selDef.icon} ${selDef.name}!`;
         this.transformBtn.disabled = false;
       } else {
-        this.transformBtn.textContent = `ทำความดีสะสมเกจแปลงร่าง (${pct}%)`;
+        this.transformBtn.textContent = `สะสมเกจแปลงร่างบอส (${pct}%)`;
         this.transformBtn.disabled = true;
       }
     }

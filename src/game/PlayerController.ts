@@ -1,11 +1,11 @@
 import * as THREE from 'three';
+import { BossRig, createBossRig } from './BossFactory';
 import { createCompanionPet, createSDCharacter, SDCharacterRig } from './CharacterFactory';
 import { InputManager } from './InputManager';
-import { BoxCollider, HeroFormId, PetId, POWER_UP_DEFS, PowerUpType, RampZone } from './types';
+import { BOSS_FORM_DEFS, BOSS_TYPE_META, BossType, BoxCollider, PetId, POWER_UP_DEFS, PowerUpType, RampZone } from './types';
 import { SaveManager } from './SaveManager';
 import { AudioManager } from './AudioManager';
 import { ParticleSystem } from './ParticleSystem';
-import { getHeroForm } from './ShopSystem';
 
 export interface PunchHitPayload {
   hitOrigin: THREE.Vector3;
@@ -14,7 +14,43 @@ export interface PunchHitPayload {
   isHeroGlove: boolean;
   comboStep: 1 | 2 | 3;
   isDash: boolean;
-  activeForm: HeroFormId | null;
+  activeForm: BossType | null;
+}
+
+export interface BossSkillHitPayload {
+  origin: THREE.Vector3;
+  radius: number;
+  damage: number;
+  label: string;
+  launchUp: boolean;
+  stunSec: number;
+}
+
+interface PlayerBossOrb {
+  mesh: THREE.Mesh;
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+  life: number;
+  damage: number;
+  label: string;
+}
+
+interface PlayerBossMeteor {
+  ringMesh: THREE.Mesh;
+  cometMesh: THREE.Mesh;
+  position: THREE.Vector3;
+  timer: number;
+  maxTimer: number;
+  radius: number;
+  damage: number;
+  label: string;
+}
+
+interface PlayerShockwaveRing {
+  mesh: THREE.Mesh;
+  timer: number;
+  maxTimer: number;
+  maxRadius: number;
 }
 
 interface ActivePetUnit {
@@ -46,11 +82,20 @@ export class PlayerController {
   private damageInvulnTimer = 0;
   private regenTimer = 0;
 
-  // 5-Form Hero Transformation System!
+  // 9-Boss Transformation System (Loot Boss Core on Defeat -> Morph into Boss & Use Its Moves!)
   feverGauge = 0;
-  activeForm: HeroFormId | null = null;
+  activeForm: BossType | null = null;
   formTimer = 0;
-  formMaxDuration = 11;
+  formMaxDuration = 14;
+  activeBossRig: BossRig | null = null;
+  bossSkillCooldown = 0;
+  private bossSpinTimer = 0;
+  private bossSpinTickTimer = 0;
+  private bossLungeTimer = 0;
+  private bossLungeHitTick = 0;
+  private bossOrbs: PlayerBossOrb[] = [];
+  private bossMeteors: PlayerBossMeteor[] = [];
+  private bossRings: PlayerShockwaveRing[] = [];
 
   // Temporary Map Power-Up Buffs!
   speedBuffTimer = 0;
@@ -94,9 +139,10 @@ export class PlayerController {
   cheerTimer = 0;
 
   onPunchHitFrame?: (payload: PunchHitPayload) => void;
+  onBossSkillHit?: (payload: BossSkillHitPayload) => void;
   onPetAttack?: (petId: PetId, targetPos: THREE.Vector3, damage: number) => void;
   onRampStunt?: (pos: THREE.Vector3) => void;
-  onTransformChanged?: (form: HeroFormId | null) => void;
+  onTransformChanged?: (form: BossType | null) => void;
   onKnockedOut?: () => void;
   onRevived?: () => void;
 
@@ -129,7 +175,7 @@ export class PlayerController {
   }
 
   hasShield(): boolean {
-    return this.shieldBuffTimer > 0 || this.activeForm === 'hulk';
+    return this.shieldBuffTimer > 0 || (this.activeForm !== null && BOSS_FORM_DEFS[this.activeForm].superArmor);
   }
 
   isKnockedOut(): boolean {
@@ -217,8 +263,9 @@ export class PlayerController {
     if (this.rig.rightTurboShoe) this.rig.rightTurboShoe.visible = hasTurbo;
 
     this.rig.setAppearance?.(save.data.appearance);
+    this.rig.setSkillVisuals?.(save.data.skillLevels);
     this.rig.setHat?.(save.data.equippedHat);
-    this.syncPets(save.data.equippedPets);
+    this.syncPets(save.data.equippedPets, save.getSkillLevel('pet_attack'));
 
     if (!save.hasItem('skateboard') && this.onSkateboard) {
       this.onSkateboard = false;
@@ -226,9 +273,9 @@ export class PlayerController {
     }
   }
 
-  private syncPets(petIds: PetId[]): void {
+  private syncPets(petIds: PetId[], petLevel = 0): void {
     const clean = petIds.filter((p) => p !== 'none').slice(0, 3);
-    const sig = clean.join(',');
+    const sig = `${clean.join(',')}|lv${petLevel}`;
     if (sig === this.syncedPetSignature) return;
     this.syncedPetSignature = sig;
 
@@ -238,7 +285,7 @@ export class PlayerController {
     this.activePets = [];
 
     clean.forEach((pid, idx) => {
-      const mesh = createCompanionPet(pid);
+      const mesh = createCompanionPet(pid, petLevel);
       if (!mesh) return;
       const startPos = this.position.clone().add(new THREE.Vector3((idx - 1) * 1.5, 0, 1.8));
       mesh.position.copy(startPos);
@@ -263,36 +310,273 @@ export class PlayerController {
     this.feverGauge = Math.min(100, this.feverGauge + gain);
   }
 
-  activateHeroForm(formId: HeroFormId, save: SaveManager, audio: AudioManager, particles: ParticleSystem): boolean {
+  activateBossForm(bossType: BossType, save: SaveManager, audio: AudioManager, particles: ParticleSystem): boolean {
     if (this.activeForm || this.koTimer > 0) return false;
     if (this.feverGauge < 100) return false;
+    if (!save.hasBossForm(bossType)) return false;
 
     this.feverGauge = 0;
-    this.activeForm = formId;
-    this.formMaxDuration = 11 + save.getSkillLevel('fever') * 1.0;
+    this.activeForm = bossType;
+    this.formMaxDuration = 14 + save.getSkillLevel('fever') * 1.2;
     this.formTimer = this.formMaxDuration;
+    this.bossSkillCooldown = 0;
+    this.bossSpinTimer = 0;
+    this.bossLungeTimer = 0;
     this.stamina = 100;
     this.healHearts(1);
     this.dizzyTimer = 0;
+    this.onSkateboard = false;
+    if (this.rig.skateboard) this.rig.skateboard.visible = false;
     this.rig.setDizzy(false);
     this.rig.setMood('cheer');
-    this.rig.setHeroFormVisual?.(formId);
 
-    const def = getHeroForm(formId);
+    // Swap player visual to the ACTUAL 3D Boss Model!
+    if (this.activeBossRig) {
+      this.scene.remove(this.activeBossRig.root);
+      this.activeBossRig = null;
+    }
+    const bossRig = createBossRig(bossType, 1);
+    const scaleFix = bossType === 'bandit' ? 0.88 : bossType === 'spider' || bossType === 'dragon' ? 0.72 : 0.78;
+    bossRig.root.scale.multiplyScalar(scaleFix);
+    bossRig.root.position.copy(this.position);
+    bossRig.root.rotation.y = this.facingYaw;
+    this.scene.add(bossRig.root);
+    this.activeBossRig = bossRig;
+    this.rig.root.visible = false;
+
+    const def = BOSS_FORM_DEFS[bossType];
     particles.spawnCelebration(this.position);
-    particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 1.4, 0)), true);
-    particles.spawnFloatingText(this.position, `${def.icon} แปลงร่าง ${def.name}!`, 'pow');
-    audio.playGoodDeed(5);
-    this.onTransformChanged?.(formId);
+    particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 1.6, 0)), true);
+    particles.spawnFloatingText(this.position, `${def.icon} แปลงร่างบอส ${def.name}!`, 'pow');
+    audio.playBossIntro();
+    this.onTransformChanged?.(bossType);
     return true;
   }
 
-  private endHeroForm(): void {
+  endHeroForm(): void {
     this.activeForm = null;
     this.formTimer = 0;
-    this.rig.setHeroFormVisual?.(null);
+    this.bossSkillCooldown = 0;
+    this.bossSpinTimer = 0;
+    this.bossLungeTimer = 0;
+    if (this.activeBossRig) {
+      this.scene.remove(this.activeBossRig.root);
+      this.activeBossRig = null;
+    }
+    this.rig.root.visible = true;
     this.rig.setMood('happy');
     this.onTransformChanged?.(null);
+  }
+
+  private spawnPlayerShockwave(pos: THREE.Vector3, maxRadius: number, color: number): void {
+    const mesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.3, 1.0, 32),
+      new THREE.MeshBasicMaterial({
+        color,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.82,
+      })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(pos.x, 0.25, pos.z);
+    this.scene.add(mesh);
+    this.bossRings.push({ mesh, timer: 0.42, maxTimer: 0.42, maxRadius });
+  }
+
+  private spawnPlayerOrbs(count: number, speed: number, color: number, damage: number, label: string): void {
+    for (let i = 0; i < count; i++) {
+      const ang = this.facingYaw + (i / count) * Math.PI * 2;
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.5, 10, 10),
+        new THREE.MeshBasicMaterial({ color })
+      );
+      const core = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      orb.add(core);
+      const startPos = new THREE.Vector3(
+        this.position.x + Math.sin(ang) * 1.4,
+        1.15,
+        this.position.z + Math.cos(ang) * 1.4
+      );
+      orb.position.copy(startPos);
+      this.scene.add(orb);
+      this.bossOrbs.push({
+        mesh: orb,
+        position: startPos,
+        velocity: new THREE.Vector3(Math.sin(ang) * speed, 0, Math.cos(ang) * speed),
+        life: 1.65,
+        damage,
+        label,
+      });
+    }
+  }
+
+  private spawnPlayerMeteors(count: number, color: number, damage: number, label: string): void {
+    const fx = Math.sin(this.facingYaw);
+    const fz = Math.cos(this.facingYaw);
+    for (let i = 0; i < count; i++) {
+      const ang = this.facingYaw + (i / count) * Math.PI * 2;
+      const rad = i === 0 ? 4.2 : 3.2 + (i % 3) * 2.1;
+      const px = this.position.x + (i === 0 ? fx * 4.5 : Math.sin(ang) * rad);
+      const pz = this.position.z + (i === 0 ? fz * 4.5 : Math.cos(ang) * rad);
+      const ringMesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.2, 2.8, 24),
+        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+      );
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.set(px, 0.24, pz);
+      this.scene.add(ringMesh);
+
+      const cometMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.7, 10, 10),
+        new THREE.MeshBasicMaterial({ color })
+      );
+      cometMesh.position.set(px, 16, pz);
+      this.scene.add(cometMesh);
+
+      const dur = 0.52 + (i % 3) * 0.14;
+      this.bossMeteors.push({
+        ringMesh,
+        cometMesh,
+        position: new THREE.Vector3(px, 0, pz),
+        timer: dur,
+        maxTimer: dur,
+        radius: 3.1,
+        damage,
+        label,
+      });
+    }
+  }
+
+  triggerBossSkill(save: SaveManager, audio: AudioManager, particles: ParticleSystem): boolean {
+    if (!this.activeForm || this.bossSkillCooldown > 0 || this.dizzyTimer > 0 || this.koTimer > 0) return false;
+    const bossType = this.activeForm;
+    const def = BOSS_FORM_DEFS[bossType];
+    const meta = BOSS_TYPE_META[bossType];
+    const color = meta.beaconColor;
+    this.bossSkillCooldown = def.skillCooldown;
+
+    const basePow = (save.hasItem('hero_gloves') ? 2 : 1) + save.getSkillLevel('power');
+    const skillDmg = Math.max(5, Math.round(basePow * def.damageMult * 1.55));
+    const fx = Math.sin(this.facingYaw);
+    const fz = Math.cos(this.facingYaw);
+
+    particles.spawnFloatingText(this.position, `${def.icon} ${def.skillName}!`, 'pow');
+
+    if (bossType === 'bandit') {
+      // 🎩 Huge Tuxedo Shockwave Slam + 4 Bombs!
+      this.velocity.y = 8.5;
+      this.isGrounded = false;
+      this.spawnPlayerShockwave(this.position, 6.6, color);
+      this.spawnPlayerMeteors(4, color, Math.max(4, Math.round(skillDmg * 0.8)), '🎩 ระเบิดจอมโจร!');
+      this.onBossSkillHit?.({
+        origin: this.position.clone(),
+        radius: 6.6,
+        damage: skillDmg,
+        label: '🎩 ทุบคลื่นทักซิโด้!',
+        launchUp: true,
+        stunSec: 1.0,
+      });
+      particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 0.8, 0)), true);
+      audio.playBossSlam();
+    } else if (bossType === 'snake') {
+      // 🐍 High-speed Venom Lunge + 8-Way Venom Spit!
+      this.bossLungeTimer = 0.46;
+      this.bossLungeHitTick = 0;
+      this.velocity.x = fx * 30;
+      this.velocity.z = fz * 30;
+      this.spawnPlayerOrbs(8, 22, color, Math.max(4, Math.round(skillDmg * 0.75)), '🐍 พิษงูจงอาง!');
+      this.spawnPlayerShockwave(this.position, 4.2, color);
+      audio.playDash();
+    } else if (bossType === 'spider') {
+      // 🕷️ Giant Web Stun Ring + Pounce!
+      this.velocity.x = fx * 18;
+      this.velocity.z = fz * 18;
+      this.velocity.y = 7.2;
+      this.isGrounded = false;
+      this.spawnPlayerShockwave(this.position, 7.6, color);
+      this.onBossSkillHit?.({
+        origin: this.position.clone(),
+        radius: 7.6,
+        damage: skillDmg,
+        label: '🕷️ แหวนใยสตั๊นยักษ์!',
+        launchUp: false,
+        stunSec: 2.2,
+      });
+      particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 1.0, 0)), true);
+      audio.playBossSlam();
+    } else if (bossType === 'bear') {
+      // 🐻 Spinning Bear Tornado for 2.4s!
+      this.bossSpinTimer = 2.4;
+      this.bossSpinTickTimer = 0;
+      this.spawnPlayerShockwave(this.position, 4.6, color);
+      audio.playBossIntro();
+    } else if (bossType === 'mech') {
+      // 🤖 8-Way Plasma Nova + 5 Missiles!
+      this.spawnPlayerOrbs(8, 24, color, Math.max(4, Math.round(skillDmg * 0.78)), '🤖 พลาสม่าเมกะบอท!');
+      this.spawnPlayerMeteors(5, color, Math.max(4, Math.round(skillDmg * 0.82)), '🚀 จรวดเมกะบอท!');
+      this.spawnPlayerShockwave(this.position, 5.0, color);
+      audio.playBossSlam();
+    } else if (bossType === 'dragon') {
+      // 🔥 Fire Swoop + 6 Flaming Meteors!
+      this.bossLungeTimer = 0.45;
+      this.bossLungeHitTick = 0;
+      this.velocity.x = fx * 26;
+      this.velocity.z = fz * 26;
+      this.velocity.y = 7.5;
+      this.isGrounded = false;
+      this.spawnPlayerMeteors(6, color, Math.max(5, Math.round(skillDmg * 0.85)), '🔥 อุกกาบาตมังกรเพลิง!');
+      this.spawnPlayerShockwave(this.position, 5.8, color);
+      audio.playBossIntro();
+    } else if (bossType === 'yeti') {
+      // ❄️ Frost Quake + 8-Way Ice Shards!
+      this.spawnPlayerShockwave(this.position, 7.0, color);
+      this.spawnPlayerOrbs(8, 21, color, Math.max(4, Math.round(skillDmg * 0.75)), '❄️ หอกน้ำแข็งเยติ!');
+      this.onBossSkillHit?.({
+        origin: this.position.clone(),
+        radius: 7.0,
+        damage: skillDmg,
+        label: '❄️ ทุบแผ่นดินไหวน้ำแข็ง!',
+        launchUp: true,
+        stunSec: 1.8,
+      });
+      particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 0.9, 0)), true);
+      audio.playBossSlam();
+    } else if (bossType === 'shark') {
+      // 🦈 Ultra-fast Shark Fin Charge + Whirlpool Burst!
+      this.bossLungeTimer = 0.5;
+      this.bossLungeHitTick = 0;
+      this.velocity.x = fx * 34;
+      this.velocity.z = fz * 34;
+      this.spawnPlayerShockwave(this.position, 6.0, color);
+      this.onBossSkillHit?.({
+        origin: this.position.clone(),
+        radius: 6.0,
+        damage: Math.max(4, Math.round(skillDmg * 0.85)),
+        label: '🦈 น้ำวนฉลามบก!',
+        launchUp: true,
+        stunSec: 1.1,
+      });
+      audio.playDash();
+    } else if (bossType === 'phantom') {
+      // 👻 10-Way Phantom Volley + Cursed Shadow Ring!
+      this.spawnPlayerOrbs(10, 23, color, Math.max(4, Math.round(skillDmg * 0.72)), '👻 กระสุนวิญญาณเงา!');
+      this.spawnPlayerShockwave(this.position, 7.2, color);
+      this.onBossSkillHit?.({
+        origin: this.position.clone(),
+        radius: 7.2,
+        damage: skillDmg,
+        label: '👻 ระเบิดคำสาปวิญญาณ!',
+        launchUp: true,
+        stunSec: 1.4,
+      });
+      particles.spawnHitBurst(this.position.clone().add(new THREE.Vector3(0, 1.1, 0)), true);
+      audio.playBossSlam();
+    }
+    return true;
   }
 
   setCarryingWallet(carrying: boolean): void {
@@ -324,19 +608,18 @@ export class PlayerController {
     if (this.dizzyTimer > 0 || this.koTimer > 0) return;
     if (this.isGrounded) {
       let jumpPower = this.onSkateboard ? 11.4 : 9.8;
-      if (this.activeForm === 'hulk') jumpPower = 13.8;
-      else if (this.activeForm === 'shadow') jumpPower = 12.6;
-      else if (this.activeForm === 'ninja') jumpPower = 11.6;
-      else if (this.activeForm === 'quicksilver') jumpPower = 11.2;
+      if (this.activeForm) {
+        jumpPower = BOSS_FORM_DEFS[this.activeForm].jumpPower;
+      }
 
       this.velocity.y = jumpPower;
       this.isGrounded = false;
-      this.airJumpsLeft = this.activeForm === 'ninja' ? 1 : 0;
+      this.airJumpsLeft = this.activeForm && BOSS_FORM_DEFS[this.activeForm].doubleJump ? 1 : 0;
       audio.playJump();
       particles.spawnDust(this.position);
     } else if (this.airJumpsLeft > 0) {
       this.airJumpsLeft -= 1;
-      this.velocity.y = 11.2;
+      this.velocity.y = 11.5;
       this.airFlipAngle = Math.PI * 2;
       audio.playRampBoost();
       particles.spawnHitBurst(this.position.clone(), false);
@@ -352,16 +635,16 @@ export class PlayerController {
       this.comboStep = 1;
     }
 
-    const isNinja = this.activeForm === 'ninja';
-    const isHulk = this.activeForm === 'hulk';
+    const isFastBoss = this.activeForm === 'phantom' || this.activeForm === 'shark' || this.activeForm === 'snake';
+    const isHeavyBoss = this.activeForm === 'bear' || this.activeForm === 'yeti' || this.activeForm === 'mech' || this.activeForm === 'dragon';
 
     this.comboResetTimer = 0.75;
     this.punchSeq += 1;
-    this.punchTimer = isNinja ? 0.16 : this.comboStep === 3 ? 0.34 : 0.25;
-    this.punchCooldown = isNinja ? 0.15 : this.comboStep === 3 ? 0.4 : 0.25;
+    this.punchTimer = isFastBoss ? 0.17 : this.comboStep === 3 ? 0.34 : 0.25;
+    this.punchCooldown = isFastBoss ? 0.16 : this.comboStep === 3 ? 0.4 : 0.25;
     this.punchHitFired = false;
 
-    const stepBoost = isHulk ? 7.2 : this.comboStep === 3 ? 5.5 : 3.2;
+    const stepBoost = isHeavyBoss ? 7.0 : this.comboStep === 3 ? 5.5 : 3.2;
     this.velocity.x += Math.sin(this.facingYaw) * stepBoost;
     this.velocity.z += Math.cos(this.facingYaw) * stepBoost;
 
@@ -370,16 +653,16 @@ export class PlayerController {
   }
 
   triggerDash(audio: AudioManager, particles: ParticleSystem): boolean {
-    const isSpeedster = this.activeForm === 'quicksilver' || this.speedBuffTimer > 0;
+    const isSpeedster = this.activeForm === 'shark' || this.speedBuffTimer > 0;
     const staminaCost = isSpeedster ? 0 : 20;
     if (this.dashCooldown > 0 || this.dizzyTimer > 0 || this.koTimer > 0 || this.stamina < staminaCost) return false;
 
     this.stamina = Math.max(0, this.stamina - staminaCost);
     this.dashTimer = isSpeedster ? 0.22 : 0.26;
-    this.dashCooldown = isSpeedster ? 0.28 : 0.85;
+    this.dashCooldown = isSpeedster ? 0.32 : 0.85;
     this.dashHitFired = false;
 
-    const dashSpd = isSpeedster ? 34 : this.activeForm === 'hulk' ? 25 : 22;
+    const dashSpd = isSpeedster ? 33 : this.activeForm ? 26 : 22;
     const fx = Math.sin(this.facingYaw);
     const fz = Math.cos(this.facingYaw);
     this.velocity.x = fx * dashSpd;
@@ -467,7 +750,7 @@ export class PlayerController {
   }
 
   applyWebSlow(duration: number, particles: ParticleSystem): void {
-    if (this.hasShield() || this.activeForm === 'quicksilver' || this.speedBuffTimer > 0) return;
+    if (this.hasShield() || this.activeForm === 'snake' || this.activeForm === 'shark' || this.speedBuffTimer > 0) return;
     if (this.webSlowTimer <= 0.2) {
       particles.spawnFloatingText(this.position, '🕸️ ติดใยเหนียว! เดินช้าลง!', 'bad');
     }
@@ -641,11 +924,13 @@ export class PlayerController {
       this.regenTimer = 0;
     }
 
-    // Active Hero Form & Temporary Power-Up Timers
+    // Active Boss Form & Temporary Power-Up Timers
     if (this.activeForm) {
       this.formTimer = Math.max(0, this.formTimer - dt);
+      if (this.bossSkillCooldown > 0) this.bossSkillCooldown = Math.max(0, this.bossSkillCooldown - dt);
       if (this.formTimer === 0) this.endHeroForm();
     }
+    this.updateBossSkillEffects(dt, save, particles, audio);
     if (this.speedBuffTimer > 0) this.speedBuffTimer = Math.max(0, this.speedBuffTimer - dt);
     if (this.thunderBuffTimer > 0) this.thunderBuffTimer = Math.max(0, this.thunderBuffTimer - dt);
     if (this.shieldBuffTimer > 0) this.shieldBuffTimer = Math.max(0, this.shieldBuffTimer - dt);
@@ -688,27 +973,31 @@ export class PlayerController {
 
     // When driving a GTA vehicle, VehicleManager controls position/velocity directly!
     if (isDrivingCar) {
+      if (this.activeBossRig) this.activeBossRig.root.visible = false;
       this.updateCompanionPets(dt, save, particles, petCombatTarget ?? null);
       return;
+    } else if (this.activeBossRig) {
+      this.activeBossRig.root.visible = true;
     }
 
     const powerSkill = save.getSkillLevel('power');
     const speedSkillMult = 1 + save.getSkillLevel('speed') * 0.035;
     const thunderMult = this.thunderBuffTimer > 0 ? 1.6 : 1.0;
+    const bossFormDef = this.activeForm ? BOSS_FORM_DEFS[this.activeForm] : null;
+    const formMult = bossFormDef ? bossFormDef.damageMult : 1.0;
 
     // Dash active check
-    const isDashing = this.dashTimer > 0;
+    const isDashing = this.dashTimer > 0 || this.bossLungeTimer > 0;
     if (this.dashTimer > 0) {
       this.dashTimer = Math.max(0, this.dashTimer - dt);
       if (!this.dashHitFired) {
         const hasGloves = save.hasItem('hero_gloves');
         const forward = new THREE.Vector3(Math.sin(this.facingYaw), 0, Math.cos(this.facingYaw));
-        const hitOrigin = this.position.clone().addScaledVector(forward, 1.45);
+        const hitOrigin = this.position.clone().addScaledVector(forward, 1.55);
         hitOrigin.y += 1.0;
-        const formMult = this.activeForm === 'hulk' ? 1.9 : this.activeForm === 'shadow' ? 1.8 : this.activeForm === 'ninja' ? 1.45 : 1;
         this.onPunchHitFrame?.({
           hitOrigin,
-          radius: this.activeForm === 'hulk' || this.thunderBuffTimer > 0 ? 2.75 : 1.85,
+          radius: bossFormDef || this.thunderBuffTimer > 0 ? 2.8 : 1.85,
           damage: Math.max(1, Math.round(((hasGloves ? 2 : 1) + powerSkill) * formMult * thunderMult)),
           isHeroGlove: hasGloves,
           comboStep: 2,
@@ -722,38 +1011,35 @@ export class PlayerController {
     // Punch hit frame
     let punchProgress = 0;
     if (this.punchTimer > 0) {
-      const totalDur = this.activeForm === 'ninja' ? 0.16 : this.comboStep === 3 ? 0.34 : 0.25;
+      const isFastBoss = this.activeForm === 'phantom' || this.activeForm === 'shark' || this.activeForm === 'snake';
+      const totalDur = isFastBoss ? 0.17 : this.comboStep === 3 ? 0.34 : 0.25;
       this.punchTimer = Math.max(0, this.punchTimer - dt);
       punchProgress = 1 - this.punchTimer / totalDur;
       if (!this.punchHitFired && punchProgress >= 0.4) {
         this.punchHitFired = true;
         const hasGloves = save.hasItem('hero_gloves');
         const forward = new THREE.Vector3(Math.sin(this.facingYaw), 0, Math.cos(this.facingYaw));
-        const reach = this.activeForm === 'hulk' ? 2.1 : hasGloves ? 1.65 : 1.3;
+        const reach = bossFormDef ? 2.3 : hasGloves ? 1.65 : 1.3;
         const hitOrigin = this.position.clone().addScaledVector(forward, reach);
         hitOrigin.y += 1.0;
 
         let dmg = (hasGloves ? 2 : 1) + powerSkill;
         if (this.comboStep === 3) dmg = Math.round(dmg * 1.65);
-        if (this.activeForm === 'hulk') dmg = Math.round(dmg * 1.9);
-        else if (this.activeForm === 'shadow') dmg = Math.round(dmg * 1.8);
-        else if (this.activeForm === 'ninja') dmg = Math.round(dmg * 1.45);
-        dmg = Math.max(1, Math.round(dmg * thunderMult));
+        dmg = Math.max(1, Math.round(dmg * formMult * thunderMult));
 
-        const hitRadius =
-          this.activeForm === 'hulk'
-            ? 2.85
-            : this.thunderBuffTimer > 0 || this.activeForm === 'shadow'
-              ? 2.45
-              : hasGloves
-                ? 2.1
-                : 1.7;
+        const hitRadius = bossFormDef
+          ? 2.95
+          : this.thunderBuffTimer > 0
+            ? 2.45
+            : hasGloves
+              ? 2.1
+              : 1.7;
 
         this.onPunchHitFrame?.({
           hitOrigin,
           radius: hitRadius,
           damage: dmg,
-          isHeroGlove: hasGloves || this.thunderBuffTimer > 0,
+          isHeroGlove: hasGloves || this.thunderBuffTimer > 0 || bossFormDef !== null,
           comboStep: this.comboStep,
           isDash: false,
           activeForm: this.activeForm,
@@ -763,10 +1049,10 @@ export class PlayerController {
 
     const axes = this.dizzyTimer > 0 ? { x: 0, z: 0 } : input.getMoveAxes();
     const hasTurbo = save.hasItem('turbo_sneakers');
-    const riding = this.onSkateboard && escortSpeedCap === undefined && this.activeForm !== 'hulk';
+    const riding = this.onSkateboard && escortSpeedCap === undefined && this.activeForm === null;
     if (this.rig.skateboard) this.rig.skateboard.visible = riding;
 
-    const isSpeedster = this.activeForm === 'quicksilver' || this.speedBuffTimer > 0;
+    const isSpeedster = this.activeForm === 'shark' || this.speedBuffTimer > 0;
     const wantsSprint = !riding && input.isSprinting() && (axes.x !== 0 || axes.z !== 0) && (this.stamina > 2 || isSpeedster);
 
     if (wantsSprint && !isSpeedster) {
@@ -789,10 +1075,7 @@ export class PlayerController {
     if (this.adrenalineTimer > 0) moveSpeed *= 1.2;
     if (this.speedBuffTimer > 0) moveSpeed *= 1.4;
     if (this.webSlowTimer > 0) moveSpeed *= 0.42;
-    if (this.activeForm === 'quicksilver') moveSpeed *= 1.6;
-    else if (this.activeForm === 'shadow') moveSpeed *= 1.35;
-    else if (this.activeForm === 'ninja') moveSpeed *= 1.2;
-    else if (this.activeForm === 'gravity') moveSpeed *= 1.12;
+    if (bossFormDef) moveSpeed *= bossFormDef.speedMult;
 
     if (escortSpeedCap !== undefined) {
       moveSpeed = Math.min(moveSpeed, escortSpeedCap);
@@ -862,7 +1145,7 @@ export class PlayerController {
 
     this.velocity.y -= 26 * dt;
 
-    const radius = this.activeForm === 'hulk' ? 0.75 : 0.58;
+    const radius = this.activeForm ? 0.82 : 0.58;
     const nextX = this.position.x + this.velocity.x * dt;
     if (!collidesWithBoxes(nextX, this.position.z, radius, colliders)) this.position.x = nextX;
     else this.velocity.x = 0;
@@ -892,18 +1175,139 @@ export class PlayerController {
     this.rig.root.rotation.y = this.facingYaw + this.airFlipAngle;
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    this.rig.animate(
-      dt,
-      horizSpeed / 9.5,
-      !this.isGrounded,
-      punchProgress,
-      this.dizzyTimer > 0,
-      this.comboStep,
-      riding,
-      isDashing
-    );
+    if (this.activeBossRig && this.activeForm) {
+      this.activeBossRig.root.position.copy(this.position);
+      this.activeBossRig.root.rotation.y = this.facingYaw + this.airFlipAngle;
+      const special: 'none' | 'charge' | 'spin' | 'lunge' =
+        this.bossSpinTimer > 0
+          ? 'spin'
+          : this.bossLungeTimer > 0 || isDashing
+            ? 'lunge'
+            : this.punchTimer > 0
+              ? 'charge'
+              : 'none';
+      this.activeBossRig.animate(dt, horizSpeed / 9.5, !this.isGrounded, this.dizzyTimer > 0, special);
+    } else {
+      this.rig.animate(
+        dt,
+        horizSpeed / 9.5,
+        !this.isGrounded,
+        punchProgress,
+        this.dizzyTimer > 0,
+        this.comboStep,
+        riding,
+        isDashing
+      );
+    }
 
     this.updateCompanionPets(dt, save, particles, petCombatTarget ?? null);
+  }
+
+  private updateBossSkillEffects(
+    dt: number,
+    save: SaveManager,
+    particles: ParticleSystem,
+    audio: AudioManager
+  ): void {
+    const basePow = (save.hasItem('hero_gloves') ? 2 : 1) + save.getSkillLevel('power');
+
+    // Continuous Bear Tornado Spin hits!
+    if (this.bossSpinTimer > 0) {
+      this.bossSpinTimer = Math.max(0, this.bossSpinTimer - dt);
+      this.bossSpinTickTimer -= dt;
+      if (this.bossSpinTickTimer <= 0) {
+        this.bossSpinTickTimer = 0.34;
+        const dmg = Math.max(3, Math.round(basePow * 1.35));
+        this.onBossSkillHit?.({
+          origin: this.position.clone(),
+          radius: 4.5,
+          damage: dmg,
+          label: '🐻 พายุหมุนหมีคลั่ง!',
+          launchUp: true,
+          stunSec: 0.7,
+        });
+        particles.spawnDust(this.position);
+      }
+    }
+
+    // Active Lunge (Snake / Dragon / Shark) continuous hit trail!
+    if (this.bossLungeTimer > 0) {
+      this.bossLungeTimer = Math.max(0, this.bossLungeTimer - dt);
+      this.bossLungeHitTick -= dt;
+      if (this.bossLungeHitTick <= 0 && this.activeForm) {
+        this.bossLungeHitTick = 0.14;
+        const def = BOSS_FORM_DEFS[this.activeForm];
+        const dmg = Math.max(4, Math.round(basePow * def.damageMult * 1.25));
+        this.onBossSkillHit?.({
+          origin: this.position.clone(),
+          radius: 3.1,
+          damage: dmg,
+          label: `${def.icon} ${def.skillName}!`,
+          launchUp: true,
+          stunSec: 0.8,
+        });
+        particles.spawnDust(this.position);
+      }
+    }
+
+    // Player-fired Boss Energy Orbs!
+    for (let i = this.bossOrbs.length - 1; i >= 0; i--) {
+      const o = this.bossOrbs[i];
+      o.life -= dt;
+      o.position.addScaledVector(o.velocity, dt);
+      o.mesh.position.copy(o.position);
+      o.mesh.rotation.y += dt * 8;
+      this.onBossSkillHit?.({
+        origin: o.position.clone(),
+        radius: 1.85,
+        damage: o.damage,
+        label: o.label,
+        launchUp: false,
+        stunSec: 0.45,
+      });
+      if (o.life <= 0) {
+        this.scene.remove(o.mesh);
+        this.bossOrbs.splice(i, 1);
+      }
+    }
+
+    // Player-summoned Boss Meteors / Bombs / Missiles!
+    for (let i = this.bossMeteors.length - 1; i >= 0; i--) {
+      const m = this.bossMeteors[i];
+      m.timer -= dt;
+      const prog = 1 - Math.max(0, m.timer / m.maxTimer);
+      m.ringMesh.scale.setScalar(0.35 + prog * 0.65);
+      m.cometMesh.position.y = Math.max(0.5, 16 * (1 - prog * prog));
+      m.cometMesh.rotation.x += dt * 7;
+      if (m.timer <= 0) {
+        particles.spawnHitBurst(new THREE.Vector3(m.position.x, 0.8, m.position.z), true);
+        audio.playBossSlam();
+        this.onBossSkillHit?.({
+          origin: m.position.clone(),
+          radius: m.radius,
+          damage: m.damage,
+          label: m.label,
+          launchUp: true,
+          stunSec: 0.9,
+        });
+        this.scene.remove(m.ringMesh);
+        this.scene.remove(m.cometMesh);
+        this.bossMeteors.splice(i, 1);
+      }
+    }
+
+    // Expanding Visual Shockwave Rings!
+    for (let i = this.bossRings.length - 1; i >= 0; i--) {
+      const r = this.bossRings[i];
+      r.timer -= dt;
+      const prog = 1 - Math.max(0, r.timer / r.maxTimer);
+      r.mesh.scale.setScalar(0.4 + prog * r.maxRadius);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - prog) * 0.82);
+      if (r.timer <= 0) {
+        this.scene.remove(r.mesh);
+        this.bossRings.splice(i, 1);
+      }
+    }
   }
 
   private updateCompanionPets(
@@ -978,6 +1382,8 @@ export class PlayerController {
         if (wl) wl.rotation.z = Math.sin(t * 2.5 + idx) * 0.55;
         if (wr) wr.rotation.z = -Math.sin(t * 2.5 + idx) * 0.55;
       }
+      const pAura = pet.mesh.getObjectByName('pet_aura');
+      if (pAura) pAura.rotation.y += dt * 3.2;
     });
   }
 }

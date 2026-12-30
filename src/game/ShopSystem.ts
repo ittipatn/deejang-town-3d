@@ -2,8 +2,6 @@ import {
   BlackMarketItemDef,
   BlackMarketItemId,
   GachaEntry,
-  HeroFormDef,
-  HeroFormId,
   ShopItemDef,
   ShopItemId,
   SkillUpgradeDef,
@@ -95,54 +93,6 @@ export const SHOP_ITEMS: ShopItemDef[] = [
   },
 ];
 
-export const HERO_FORMS: HeroFormDef[] = [
-  {
-    id: 'hulk',
-    key: '1',
-    icon: '💚',
-    name: 'เมก้าสแมช (สายพลัง)',
-    role: 'พลังยักษ์แบบ Hulk',
-    color: '#22c55e',
-    description: 'ตัวขยายใหญ่! หมัดแรง x1.9 + ระยะกว้าง + กันกระแทกบอสได้ (Super Armor)!',
-  },
-  {
-    id: 'quicksilver',
-    key: '2',
-    icon: '⚡',
-    name: 'แฟลชแดช (สายความเร็ว)',
-    role: 'เร็วแสงแบบ Quicksilver',
-    color: '#38bdf8',
-    description: 'วิ่งเร็ว x1.6 ไม่เสียพลังวิ่ง! Dash รัวๆ + รถทั้งเมืองเคลื่อนที่ช้าลง!',
-  },
-  {
-    id: 'gravity',
-    key: '3',
-    icon: '🌟',
-    name: 'กราวิตี้สตาร์ (สายฟาร์ม)',
-    role: 'แม่เหล็กจักรวาล x1.4 แต้ม',
-    color: '#facc15',
-    description: 'ดูดเงินและขยะไกล 18 เมตร! แต้มความดีคูณ x1.4 + รถเบรกให้เอง!',
-  },
-  {
-    id: 'ninja',
-    key: '4',
-    icon: '🦊',
-    name: 'นินจาแฟนทอม (สายพริ้ว)',
-    role: 'ต่อยรัว + กระโดด 2 ชั้น',
-    color: '#ec4899',
-    description: 'ต่อยคอมโบรัวเร็ว + กระโดดกลางอากาศ 2 ชั้น (Double Jump) + คริติคอล x1.45!',
-  },
-  {
-    id: 'shadow',
-    key: '5',
-    icon: '🖤',
-    name: 'เงาแอนตี้ฮีโร่ (สายมืด)',
-    role: 'พลังเงาสไตล์ Venom (ตลาดมืด)',
-    color: '#7c3aed',
-    description: 'ปลดล็อกจากตลาดมืด! หมัดแรง x1.8 + วิ่งเร็ว x1.35 + ออร่ามืดสุดเท่!',
-  },
-];
-
 export const BLACK_MARKET_ITEMS: BlackMarketItemDef[] = [
   {
     id: 'smoke_bomb',
@@ -166,13 +116,6 @@ export const BLACK_MARKET_ITEMS: BlackMarketItemDef[] = [
     name: 'รองเท้าตีนแมว',
     price: 360,
     description: 'แอบฮุบเงิน [Q] ได้เงินสดเพิ่มเป็น +90 ⭐ และบัฟอะดรีนาลีนวิ่งหนีนาน 7 วิ!',
-  },
-  {
-    id: 'shadow_form',
-    icon: '🖤',
-    name: 'แก่นพลังเงาแอนตี้ฮีโร่',
-    price: 720,
-    description: 'ปลดล็อกร่างแปลงลับ [5] 🖤 เงาแอนตี้ฮีโร่ (แรง x1.8 + วิ่งเร็ว x1.35!)',
   },
 ];
 
@@ -218,10 +161,10 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'fever',
     icon: '⚡',
-    name: 'เตาปฏิกรณ์ฮีโร่',
+    name: 'เตาปฏิกรณ์พลังบอส',
     basePrice: 220,
     maxLevel: 10,
-    description: (lv) => `เก็บเกจแปลงร่างไวขึ้น +${lv * 8}% และแปลงร่างนานขึ้น +${lv * 1.0} วิ`,
+    description: (lv) => `เก็บเกจแปลงร่างบอสไวขึ้น +${lv * 8}% และอยู่ในร่างบอสนานขึ้น +${(lv * 1.2).toFixed(1)} วิ`,
   },
   {
     id: 'fortune',
@@ -285,10 +228,6 @@ export const GACHA_POOL: GachaEntry[] = [
 
 export function getShopItem(id: ShopItemId): ShopItemDef | undefined {
   return SHOP_ITEMS.find((item) => item.id === id);
-}
-
-export function getHeroForm(id: HeroFormId): HeroFormDef {
-  return HERO_FORMS.find((f) => f.id === id) ?? HERO_FORMS[0];
 }
 
 export function getSkillUpgradePrice(def: SkillUpgradeDef, currentLevel: number): number {

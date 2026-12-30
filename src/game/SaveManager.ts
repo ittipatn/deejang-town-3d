@@ -1,10 +1,11 @@
 import {
   AchievementId,
   BlackMarketItemId,
+  BOSS_TYPE_ORDER,
+  BossType,
   CharacterAppearance,
   ConsumableId,
   HatId,
-  HeroFormId,
   PetId,
   SaveData,
   ShopItemId,
@@ -58,7 +59,8 @@ export function createDefaultSave(): SaveData {
       hairColor: 0x3b2314,
       shirtColor: 0x38bdf8,
     },
-    selectedForm: 'hulk',
+    unlockedBossForms: [],
+    selectedBossForm: null,
     questsCompleted: 0,
     unlockedAchievements: [],
     bestRaceTime: null,
@@ -118,11 +120,19 @@ export class SaveManager {
         }
       }
 
+      const unlockedBossForms: BossType[] = Array.isArray(parsed.unlockedBossForms)
+        ? (parsed.unlockedBossForms.filter((b) => BOSS_TYPE_ORDER.includes(b as BossType)) as BossType[])
+        : [];
+      const selectedBossForm: BossType | null =
+        parsed.selectedBossForm && unlockedBossForms.includes(parsed.selectedBossForm as BossType)
+          ? (parsed.selectedBossForm as BossType)
+          : unlockedBossForms[0] ?? null;
+
       return {
         points: typeof parsed.points === 'number' ? parsed.points : def.points,
         reputation: typeof parsed.reputation === 'number' ? parsed.reputation : def.reputation,
         ownedItems,
-        ownedBlackMarketItems,
+        ownedBlackMarketItems: ownedBlackMarketItems.filter((id) => (id as string) !== 'shadow_form'),
         consumables,
         skillLevels: {
           ...def.skillLevels,
@@ -138,7 +148,8 @@ export class SaveManager {
           ...def.appearance,
           ...(parsed.appearance ?? {}),
         },
-        selectedForm: parsed.selectedForm ?? 'hulk',
+        unlockedBossForms,
+        selectedBossForm,
         questsCompleted: typeof parsed.questsCompleted === 'number' ? parsed.questsCompleted : 0,
         unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
           ? (parsed.unlockedAchievements as AchievementId[])
@@ -362,8 +373,25 @@ export class SaveManager {
     return 'equipped';
   }
 
-  setSelectedForm(id: HeroFormId): void {
-    this.data.selectedForm = id;
+  hasBossForm(type: BossType): boolean {
+    return this.data.unlockedBossForms.includes(type);
+  }
+
+  unlockBossForm(type: BossType): boolean {
+    const isNew = !this.data.unlockedBossForms.includes(type);
+    if (isNew) {
+      this.data.unlockedBossForms.push(type);
+    }
+    if (!this.data.selectedBossForm || isNew) {
+      this.data.selectedBossForm = type;
+    }
+    this.save();
+    return isNew;
+  }
+
+  setSelectedBossForm(type: BossType): void {
+    if (!this.data.unlockedBossForms.includes(type)) return;
+    this.data.selectedBossForm = type;
     this.save();
   }
 

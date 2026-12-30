@@ -170,17 +170,17 @@
           </div>
         </div>
 
-        <!-- Bottom-Left: 4-Form Hero Transformation Selector & Fever Gauge -->
+        <!-- Bottom-Left: 9-Boss Transformation Core Selector & Gauge -->
         <div id="hero-form-dock" class="hero-form-dock">
           <div class="fever-header">
-            <span id="fever-title">⚡ เกจแปลงร่างฮีโร่</span>
-            <span id="fever-pct" class="fever-pct">55%</span>
+            <span id="fever-title">👑 ไอเทมแปลงร่างบอส (0/9)</span>
+            <span id="fever-pct" class="fever-pct">0%</span>
           </div>
           <div class="fever-track">
             <div id="fever-fill" class="fever-fill"></div>
           </div>
           <div id="form-selector" class="form-selector"></div>
-          <button id="btn-transform" class="transform-btn" disabled>⚡ เก็บเกจให้เต็ม 100% เพื่อแปลงร่าง [V]</button>
+          <button id="btn-transform" class="transform-btn" disabled>🔒 ปราบบอสเพื่อรับไอเทมแปลงร่างบอส!</button>
         </div>
 
         <!-- Bottom-Center: Interactive Action Prompt & Active Item Cooldown -->
@@ -201,7 +201,8 @@
             <span><b>Y</b> แท็กซี่</span>
             <span><b>U</b> ปืนน้ำ</span>
             <span><b>I</b> กล้วย</span>
-            <span><b>1-5/V</b> แปลงร่าง</span>
+            <span><b>1-9/V</b> แปลงร่างบอส</span>
+            <span><b>C</b> ท่าไม้ตายบอส</span>
           </div>
         </div>
 
@@ -315,7 +316,7 @@
         <div class="modal-card help-card">
           <div class="modal-header">
             <div>
-              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.9.0</span></h2>
+              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v2.1.0</span></h2>
               <p>สำรวจเมือง 3D Open World ทำความดีเก็บแต้ม หรือจะลองป่วนดูก็ได้!</p>
             </div>
             <button id="btn-close-help" class="close-btn">✕</button>
@@ -326,7 +327,7 @@
               <ul>
                 <li><b>💰 เก็บกระเป๋าเงินคืนตำรวจ (+45 ⭐):</b> ส่งได้ที่ <b>ป้อมตำรวจกลางเมือง (เหนือ)</b> หรือ <b>ป้อมตำรวจชายหาด (ใต้)</b> (หรือกด <b>Q</b> แอบฮุบเองได้เงินร้อนทันที แต่ติดดาวตำรวจ!)</li>
                 <li><b>👹 ปราบมอนสเตอร์ป่า (+50–95 ⭐ &amp; ลุ้นกล่องแรร์):</b> มอนสเตอร์ทุกตัวมีจังหวะเตือนชัดเจนให้หลบ! 🟢 สไลม์กระโดดทับ (ออกจากวงเตือน) • 👺 ก็อบลินพุ่งฟาด (หลบออกด้านข้างจากแถบแดง) • 🗿 โกเล็มทุบพื้น (กระโดด [Space] หรือออกนอกวงแล้วค่อยสวน!)</li>
-                <li><b>🎩 อีเวนต์บอส 4 ชนิด (+270 ⭐+):</b> บอสจอมโจร งูยักษ์ แมงมุม และหมีพายุหมุน สุ่มบุก 5 โซนทั่วเมือง! ช่วยเพื่อนออนไลน์รุมตีพอสลบกด <b>E</b> จับ + ลุ้นกล่องแรร์บอส!</li>
+                <li><b>👑 อีเวนต์บอส 9 ชนิด (+325 ⭐+):</b> จอมโจร งูยักษ์ แมงมุม หมีคลั่ง 🤖 เมกะบอท 🔥 มังกรเพลิง ❄️ เยติหิมะ 🦈 ฉลามบก และ 👻 วิญญาณเงา! ทุกตัวมี <b>ท่าหลายจังหวะ 3 แบบขึ้นไป</b> + <b>โหมดโกรธ (Enrage) ตอนเลือดต่ำกว่า 50%!</b> ช่วยเพื่อนรุมตีแล้วกด <b>E</b> จับ!</li>
                 <li><b>🗺️ มินิเกมอื่น &amp; สำรวจแมพ:</b> 🦹‍♂️ จับโจร (+85 ⭐+) • 🐱 ช่วยลูกแมว (+65 ⭐) • 👵 พาข้ามถนน (+60 ⭐) • 🗑️ เก็บขยะ (+18 ⭐) • 🗺️ หีบสมบัติลับ 6 มุมแผนที่ (+45 ⭐) • 🏁 แข่งวิ่ง/สเก็ตลอดห่วง (+150 ⭐)</li>
                 <li><b>🔥 คอมโบความดี (สูงสุด x2.0):</b> ทำความดีต่อเนื่องไม่ขาดช่วง + โบนัสตอนกลางคืน +15% 🌙</li>
               </ul>
@@ -344,7 +345,7 @@
               <ul>
                 <li><b>❤️ กติกาหัวใจ (5–8 ดวง):</b> ตาย (0 ❤️) จะพักฟื้น 10 วิ และ <b>ถูกหักแต้มความดีครึ่งหนึ่ง (-50%)</b> • กด <b>K</b> กินขนมฟื้นหัวใจ (+2 ❤️) หรืออัพสกิล <b>💖 กายาเหล็ก</b> เพิ่มหัวใจสูงสุดเป็น 8 ดวงได้! (PvP ต่อยเพื่อนลดเฉพาะหัวใจ • ตำรวจจับได้ลด -2 ❤️)</li>
                 <li><b>🐾 สัตว์เลี้ยงคู่ใจ (สูงสุด 3 ตัว):</b> ช่วยโจมตี <b>เฉพาะมอนสเตอร์และบอส</b> เริ่มต้น <b>1 DMG</b> (อัพดาเมจได้ที่แท็บสกิลในร้าน [B])</li>
-                <li><b>⚡ แปลงร่าง 5 สาย:</b> ทำความดีเก็บเกจเต็ม 100% กด <b>1–5</b> เลือกร่าง แล้วกด <b>V</b> แปลงร่าง (สายพลัง / ความเร็ว / ดูดทรัพย์ / นินจา / เงาตลาดมืด)</li>
+                <li><b>👑 แปลงร่างเป็นบอส 9 ตัว + ใช้ท่าไม้ตายของบอส!:</b> เมื่อปราบบอสตัวไหนสำเร็จจะได้รับ <b>ไอเทมแปลงร่างบอสตัวนั้นถาวร!</b> เลือกที่แผงซ้ายล่างหรือกด <b>1–9</b> พอเกจเต็ม 100% กด <b>V</b> แปลงร่างเป็นบอส 3D ตัวจริง แล้วกด <b>C / V</b> (หรือแตะปุ่มบนจอ) ปล่อยท่าไม้ตายของบอสตัวนั้นได้เลย!</li>
               </ul>
             </div>
             <div class="help-section">
@@ -370,7 +371,7 @@
       <div id="start-screen" class="start-screen">
         <div class="start-card">
           <button id="btn-open-admin" class="admin-open-btn" title="ผู้ดูแลระบบรีเซ็ทห้อง">🔑 Admin</button>
-          <div class="start-badge">3D SD OPEN WORLD • v1.9.0</div>
+          <div class="start-badge">3D SD OPEN WORLD • v2.1.0</div>
           <h1 class="start-title">ดีจังทาวน์ <span>DeeJang Town</span></h1>
           <p class="start-subtitle">
             ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก! เก็บเงินคืนตำรวจ • ปราบมอนสเตอร์/บอส • ซิ่งรถสไตล์ GTA
@@ -452,7 +453,7 @@
       </div>
 
       <!-- Subtle Always-Visible Game Version Tag -->
-      <div class="game-version-tag">v1.9.0</div>
+      <div class="game-version-tag">v2.1.0</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

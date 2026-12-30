@@ -55,6 +55,7 @@ export class NpcManager {
 
   wantedTimer = 0;
   wantedLevel = 0; // 0..5 GTA stars!
+  maxWantedThisChase = 0;
   wantedForTheft = false;
   mischiefCount = 0;
   private mischiefDecay = 0;
@@ -64,7 +65,7 @@ export class NpcManager {
 
   onCivilianPunched?: (pos: THREE.Vector3, wantedTriggered: boolean) => void;
   onPoliceCaughtPlayer?: (pos: THREE.Vector3, forTheft: boolean) => void;
-  onPoliceEscaped?: (wasTheft: boolean) => void;
+  onPoliceEscaped?: (wasTheft: boolean, escapedStars: number, method: 'escape' | 'smoke' | 'spray') => void;
 
   constructor(scene: THREE.Scene, safeSpots: THREE.Vector3[], policeDropZone: THREE.Vector3) {
     // 1. Friendly Chief Police Officer standing at Police Box
@@ -120,6 +121,7 @@ export class NpcManager {
     shout = 'หยุดเดี๋ยวนี้! ห้ามทำลายข้าวของเมือง!'
   ): void {
     this.wantedLevel = Math.min(5, Math.max(1, this.wantedLevel + starsAdd));
+    this.maxWantedThisChase = Math.max(this.maxWantedThisChase, this.wantedLevel);
     this.wantedTimer = Math.max(this.wantedTimer, 14 + this.wantedLevel * 4);
     if (forTheft) this.wantedForTheft = true;
 
@@ -137,16 +139,18 @@ export class NpcManager {
     this.addSpeech('patrol_police', this.patrolPos, shout, 'danger', 3.4);
   }
 
-  clearWanted(): boolean {
+  clearWanted(method: 'escape' | 'smoke' | 'spray' = 'escape'): boolean {
     if (this.wantedTimer <= 0) return false;
     const wasTheft = this.wantedForTheft;
+    const stars = Math.max(1, this.maxWantedThisChase || this.wantedLevel);
     this.wantedTimer = 0;
     this.wantedLevel = 0;
+    this.maxWantedThisChase = 0;
     this.wantedForTheft = false;
     this.mischiefCount = 0;
     this.patrolPoliceRig.setMood('police');
     this.patrolPoliceRig2.setMood('police');
-    this.onPoliceEscaped?.(wasTheft);
+    this.onPoliceEscaped?.(wasTheft, stars, method);
     return true;
   }
 
@@ -461,12 +465,14 @@ export class NpcManager {
 
       if (prevWanted > 0 && this.wantedTimer === 0) {
         const wasTheft = this.wantedForTheft;
+        const stars = Math.max(1, this.maxWantedThisChase || this.wantedLevel);
         this.wantedLevel = 0;
+        this.maxWantedThisChase = 0;
         this.wantedForTheft = false;
         this.mischiefCount = 0;
         this.patrolPoliceRig.setMood('police');
         this.patrolPoliceRig2.setMood('police');
-        this.onPoliceEscaped?.(wasTheft);
+        this.onPoliceEscaped?.(wasTheft, stars, 'escape');
         return;
       }
 
@@ -475,6 +481,7 @@ export class NpcManager {
         this.fineCooldown = 4.0;
         this.wantedTimer = 0;
         this.wantedLevel = 0;
+        this.maxWantedThisChase = 0;
         this.wantedForTheft = false;
         this.mischiefCount = 0;
         this.patrolPoliceRig.setMood('police');

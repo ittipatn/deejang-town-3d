@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { BossRig, createBossRig } from './BossFactory';
 import { createSDCharacter, SDCharacterRig } from './CharacterFactory';
 import { createCartoonCar } from './TrafficManager';
 import { lerpAngle, PlayerController, PunchHitPayload } from './PlayerController';
-import { BossType, CharacterAppearance, HatId, HeroFormId, MinimapBlip, PowerUpType, WorldLabel } from './types';
+import { BOSS_TYPE_META, BossType, CharacterAppearance, HatId, MinimapBlip, PowerUpType, SkillUpgradeId, WorldLabel } from './types';
 import { NetPowerUp } from './PowerUpManager';
 import { SaveManager } from './SaveManager';
 import { ParticleSystem } from './ParticleSystem';
@@ -26,7 +27,7 @@ export interface NetPlayerState {
   carryingWallet: boolean;
   carryingKitten: boolean;
   hat: HatId;
-  form: HeroFormId | null;
+  form: BossType | null;
   hasCape: boolean;
   hasGloves: boolean;
   hasTurbo: boolean;
@@ -37,12 +38,14 @@ export interface NetPlayerState {
   drivingCar?: boolean;
   carColor?: number;
   appearance?: CharacterAppearance;
+  skillLevels?: Partial<Record<SkillUpgradeId, number>>;
 }
 
 interface RemotePlayer {
   id: string;
   state: NetPlayerState;
   rig: SDCharacterRig;
+  bossRig: BossRig | null;
   carMesh: THREE.Group | null;
   carColor: number;
   pos: THREE.Vector3;
@@ -51,8 +54,9 @@ interface RemotePlayer {
   punchAnimTimer: number;
   hitCooldown: number;
   lastHat: HatId;
-  lastForm: HeroFormId | null;
+  lastForm: BossType | null;
   lastAppearanceSig: string;
+  lastSkillSig: string;
 }
 
 export interface LeaderboardEntry {
@@ -226,6 +230,7 @@ export class MultiplayerManager {
     for (const p of this.peers.values()) {
       this.scene.remove(p.rig.root);
       if (p.carMesh) this.scene.remove(p.carMesh);
+      if (p.bossRig) this.scene.remove(p.bossRig.root);
     }
     this.peers.clear();
   }
@@ -242,6 +247,7 @@ export class MultiplayerManager {
         id: state.id,
         state,
         rig,
+        bossRig: null,
         carMesh: null,
         carColor: 0x38bdf8,
         pos: new THREE.Vector3(state.x, state.y, state.z),
@@ -252,6 +258,7 @@ export class MultiplayerManager {
         lastHat: 'none',
         lastForm: null,
         lastAppearanceSig: '',
+        lastSkillSig: '',
       };
       this.peers.set(state.id, peer);
     } else {
@@ -262,10 +269,30 @@ export class MultiplayerManager {
       peer.state = state;
     }
 
+    // Sync peer Boss Transformation 3D rig so friends see each other morph into REAL Bosses!
+    const activeBossForm = state.form ?? null;
+    if (activeBossForm !== peer.lastForm) {
+      peer.lastForm = activeBossForm;
+      if (peer.bossRig) {
+        this.scene.remove(peer.bossRig.root);
+        peer.bossRig = null;
+      }
+      if (activeBossForm) {
+        const bRig = createBossRig(activeBossForm, 1);
+        const scaleFix = activeBossForm === 'bandit' ? 0.88 : activeBossForm === 'spider' || activeBossForm === 'dragon' ? 0.72 : 0.78;
+        bRig.root.scale.multiplyScalar(scaleFix);
+        bRig.root.position.copy(peer.pos);
+        bRig.root.rotation.y = peer.yaw;
+        this.scene.add(bRig.root);
+        peer.bossRig = bRig;
+      }
+    }
+
     // Sync peer GTA driven vehicle mesh so friends see each other's cars!
     const isDriving = Boolean(state.drivingCar);
     const desiredCarColor = typeof state.carColor === 'number' ? state.carColor : 0x38bdf8;
-    peer.rig.root.visible = !isDriving;
+    peer.rig.root.visible = !isDriving && !peer.bossRig;
+    if (peer.bossRig) peer.bossRig.root.visible = !isDriving;
     if (isDriving) {
       if (!peer.carMesh || peer.carColor !== desiredCarColor) {
         if (peer.carMesh) this.scene.remove(peer.carMesh);
@@ -297,13 +324,17 @@ export class MultiplayerManager {
         peer.rig.setAppearance?.(state.appearance);
       }
     }
+    if (state.skillLevels) {
+      const sk = state.skillLevels;
+      const ssig = `${sk.power ?? 0}_${sk.speed ?? 0}_${sk.fever ?? 0}_${sk.fortune ?? 0}_${sk.max_hearts ?? 0}`;
+      if (ssig !== peer.lastSkillSig) {
+        peer.lastSkillSig = ssig;
+        peer.rig.setSkillVisuals?.(sk);
+      }
+    }
     if (state.hat !== peer.lastHat) {
       peer.lastHat = state.hat;
       peer.rig.setHat?.(state.hat);
-    }
-    if (state.form !== peer.lastForm) {
-      peer.lastForm = state.form;
-      peer.rig.setHeroFormVisual?.(state.form);
     }
     peer.rig.setDizzy(state.dizzy);
     if (state.dizzy) peer.rig.setMood('dizzy');
@@ -346,6 +377,7 @@ export class MultiplayerManager {
       if (existing) {
         this.scene.remove(existing.rig.root);
         if (existing.carMesh) this.scene.remove(existing.carMesh);
+        if (existing.bossRig) this.scene.remove(existing.bossRig.root);
         this.peers.delete(id);
         this.cb.onToast(`🚪 ${existing.state.name} ออกจากห้องแล้ว`, 'normal');
       }
@@ -491,8 +523,7 @@ export class MultiplayerManager {
     const canSnatch =
       payload.comboStep === 3 ||
       payload.isDash ||
-      payload.activeForm === 'hulk' ||
-      payload.activeForm === 'shadow';
+      payload.activeForm !== null;
 
     for (const peer of this.peers.values()) {
       if (peer.hitCooldown > 0) continue;
@@ -596,6 +627,7 @@ export class MultiplayerManager {
             drivingCar,
             carColor,
             appearance: save.data.appearance,
+            skillLevels: save.data.skillLevels,
           },
         });
       }
@@ -617,17 +649,29 @@ export class MultiplayerManager {
         peer.carMesh.rotation.y = peer.yaw;
       }
 
-      const punchProgress = peer.punchAnimTimer > 0 ? 1 - peer.punchAnimTimer / 0.28 : 0;
-      peer.rig.animate(
-        dt,
-        peer.state.speed,
-        peer.state.airborne,
-        punchProgress,
-        peer.state.dizzy,
-        peer.state.comboStep,
-        peer.state.skateboard,
-        false
-      );
+      if (peer.bossRig && peer.bossRig.root.visible) {
+        peer.bossRig.root.position.copy(peer.pos);
+        peer.bossRig.root.rotation.y = peer.yaw;
+        peer.bossRig.animate(
+          dt,
+          peer.state.speed,
+          peer.state.airborne,
+          peer.state.dizzy,
+          peer.punchAnimTimer > 0 ? 'charge' : 'none'
+        );
+      } else {
+        const punchProgress = peer.punchAnimTimer > 0 ? 1 - peer.punchAnimTimer / 0.28 : 0;
+        peer.rig.animate(
+          dt,
+          peer.state.speed,
+          peer.state.airborne,
+          punchProgress,
+          peer.state.dizzy,
+          peer.state.comboStep,
+          peer.state.skateboard,
+          false
+        );
+      }
     }
   }
 
@@ -684,14 +728,15 @@ export class MultiplayerManager {
   getWorldLabels(): WorldLabel[] {
     const labels: WorldLabel[] = [];
     for (const p of this.peers.values()) {
-      const yOffset = p.state.form === 'hulk' ? 4.1 : 2.95;
+      const yOffset = p.state.form ? 4.3 : 2.95;
       const peerHp = typeof p.state.hp === 'number' ? Math.max(0, Math.min(8, p.state.hp)) : 5;
       const hearts = peerHp > 0 ? ' ' + '❤️'.repeat(peerHp) : ' 💫KO';
+      const formIcon = p.state.form ? BOSS_TYPE_META[p.state.form]?.icon ?? '👑' : null;
       const badge = p.state.wanted
         ? p.state.dizzy
           ? `🎯 [E] จับ ${p.state.name} (+75⭐)!`
           : `🎯 ค่าหัว ${p.state.name}${hearts}`
-        : `${p.state.drivingCar ? '🚗' : '👤'} ${p.state.name}${hearts}`;
+        : `${p.state.drivingCar ? '🚗' : formIcon ?? '👤'} ${p.state.name}${hearts}`;
       labels.push({
         id: `peer_${p.id}`,
         position: p.pos.clone().add(new THREE.Vector3(0, yOffset, 0)),

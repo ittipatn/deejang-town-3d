@@ -19,11 +19,9 @@ import { GadgetManager, GunKind } from './GadgetManager';
 import { ParticleSystem } from './ParticleSystem';
 import {
   getBlackMarketItem,
-  getHeroForm,
   getShopItem,
   getSkillUpgradeDef,
   getSkillUpgradePrice,
-  HERO_FORMS,
   TOWN_UPGRADES,
 } from './ShopSystem';
 import { HudController } from '../ui/HudController';
@@ -32,12 +30,14 @@ import { GachaModal } from '../ui/GachaModal';
 import { AchievementModal } from '../ui/AchievementModal';
 import {
   BlackMarketItemId,
+  BOSS_FORM_DEFS,
+  BOSS_TYPE_ORDER,
+  BossType,
   CharacterAppearance,
   ConsumableId,
   GachaEntry,
   GenderId,
   HairStyleId,
-  HeroFormId,
   POWER_UP_DEFS,
   ShopItemId,
   SkillUpgradeId,
@@ -274,7 +274,7 @@ export class GameEngine {
         this.missions.applyRemoteBossHp(hp, maxHp, fromId, fromName, damage);
       },
       onRoomBossKo: (bossId) => {
-        this.missions.applyRemoteBossKo(bossId);
+        this.missions.applyRemoteBossKo(bossId, this.player);
       },
       onRoomBossDefeated: (info) => {
         this.missions.applyRemoteBossDefeated(info, this.player);
@@ -453,6 +453,7 @@ export class GameEngine {
 
     this.equippedGun = null;
     this.player.rig.setHeldGun?.(null);
+    if (this.player.activeForm) this.player.endHeroForm();
     this.player.hp = 5;
     this.player.maxHp = 5;
     this.player.koTimer = 0;
@@ -481,31 +482,54 @@ export class GameEngine {
     this.gachaModal.open();
   }
 
-  private selectOrTransformForm(formId: HeroFormId): void {
-    if (formId === 'shadow' && !this.save.hasBlackMarketItem('shadow_form')) {
-      this.hud.showToast('🔒 ร่างเงาแอนตี้ฮีโร่ [5] ต้องปลดล็อกที่ "ตลาดมืด" (ซอยฝั่งตะวันตก หรือแท็บตลาดมืดในร้าน [B])', 'alert');
+  private selectOrTransformForm(bossType: BossType): void {
+    const def = BOSS_FORM_DEFS[bossType];
+    if (!this.save.hasBossForm(bossType)) {
+      this.hud.showToast(
+        `🔒 ยังไม่มีไอเทมแปลงร่างบอส ${def.icon} ${def.name}! ปราบบอสตัวนี้ให้ได้ก่อนนะ (คลิกป้ายอีเวนต์ด้านบนเพื่อเรียกบอส)`,
+        'alert'
+      );
       return;
     }
-    this.save.setSelectedForm(formId);
-    const def = getHeroForm(formId);
+    this.save.setSelectedBossForm(bossType);
     if (this.player.feverGauge >= 100 && !this.player.activeForm) {
       this.activateSelectedForm();
     } else {
-      this.hud.showToast(`เลือกร่าง ${def.icon} ${def.name} (${def.role})`, 'normal');
+      this.hud.showToast(`เลือกร่างบอส ${def.icon} ${def.name} — ท่าไม้ตาย: ${def.skillName}`, 'normal');
+    }
+  }
+
+  private triggerActiveBossSkill(): void {
+    if (!this.player.activeForm || this.vehicles.isDriving) return;
+    if (this.player.triggerBossSkill(this.save, this.audio, this.particles)) {
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.52);
     }
   }
 
   private activateSelectedForm(): void {
     this.audio.unlock();
-    const formId = this.save.data.selectedForm;
-    if (this.player.activateHeroForm(formId, this.save, this.audio, this.particles)) {
-      const def = getHeroForm(formId);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
-      this.hud.showToast(`${def.icon} แปลงร่าง ${def.name}! ${def.description}`, 'good');
+    // If already transformed into a Boss, clicking the button or pressing [V] fires the Boss's Signature Move!
+    if (this.player.activeForm) {
+      this.triggerActiveBossSkill();
+      return;
+    }
+    if (this.vehicles.isDriving) {
+      this.hud.showToast('🚗 ลงจากรถ [E] ก่อนแปลงร่างเป็นบอสนะ!', 'alert');
+      return;
+    }
+    const formId = this.save.data.selectedBossForm ?? this.save.data.unlockedBossForms[0] ?? null;
+    if (!formId) {
+      this.hud.showToast('👑 ยังไม่มีไอเทมแปลงร่างบอส! ปราบบอสในเมืองเพื่อรับไอเทมแปลงร่างตัวนั้นก่อนนะ!', 'alert');
+      return;
+    }
+    if (this.player.activateBossForm(formId, this.save, this.audio, this.particles)) {
+      const def = BOSS_FORM_DEFS[formId];
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.6);
+      this.hud.showToast(`${def.icon} แปลงร่างบอส ${def.name}! กด [C] หรือ [V] ใช้ท่า "${def.skillName}"!`, 'good');
       this.quests.recordEvent('transform_hero', 1);
       this.hud.updateQuests(this.quests.quests, this.save.data.questsCompleted);
-    } else if (!this.player.activeForm) {
-      this.hud.showToast(`⚡ เกจแปลงร่างยังไม่เต็ม (${Math.floor(this.player.feverGauge)}%) ทำความดีเพิ่มเลย!`, 'alert');
+    } else {
+      this.hud.showToast(`⚡ เกจแปลงร่างบอสยังไม่เต็ม (${Math.floor(this.player.feverGauge)}%) ทำความดีหรือตีมอนเพิ่มเลย!`, 'alert');
     }
   }
 
@@ -705,7 +729,7 @@ export class GameEngine {
         this.audio.playCarHorn();
         return;
       }
-      if (this.input.isSprinting() && this.player.dashCooldown <= 0 && (this.player.stamina >= 22 || this.player.activeForm === 'quicksilver')) {
+      if (this.input.isSprinting() && this.player.dashCooldown <= 0 && (this.player.stamina >= 22 || this.player.activeForm === 'shark')) {
         this.player.triggerDash(this.audio, this.particles);
       } else {
         this.player.triggerPunch(this.audio);
@@ -715,6 +739,10 @@ export class GameEngine {
     this.input.onDash = () => {
       this.audio.unlock();
       if (this.vehicles.isDriving) return;
+      if (this.player.activeForm) {
+        this.triggerActiveBossSkill();
+        return;
+      }
       this.player.triggerDash(this.audio, this.particles);
     };
 
@@ -729,7 +757,7 @@ export class GameEngine {
             return;
           }
           this.vehicles.repaintCar(this.particles, this.audio);
-          this.npcs.clearWanted();
+          this.npcs.clearWanted('spray');
           this.hud.showToast("🎨 ซ่อมรถเต็ม 100% + พ่นสีใหม่ + ล้างดาวตำรวจเกลี้ยง (50 ⭐)", 'good');
           this.onScoreUpdated();
           return;
@@ -870,8 +898,8 @@ export class GameEngine {
     };
 
     this.input.onSelectForm = (idx) => {
-      const def = HERO_FORMS[idx];
-      if (def) this.selectOrTransformForm(def.id);
+      const bossType = BOSS_TYPE_ORDER[idx];
+      if (bossType) this.selectOrTransformForm(bossType);
     };
 
     this.input.onActivateForm = () => this.activateSelectedForm();
@@ -897,13 +925,10 @@ export class GameEngine {
       }
       if (this.player.triggerSmokeBomb(this.save, this.audio, this.particles)) {
         const left = this.save.getCharges('smoke_bomb');
-        const cleared = this.npcs.clearWanted();
-        this.hud.showToast(
-          cleared
-            ? `💨 ปาระเบิดควันหนีตำรวจสำเร็จ! (เหลือ ${left} ลูก)`
-            : `💨 ปาระเบิดควันเท่ๆ! (เหลือ ${left} ลูก)`,
-          'good'
-        );
+        const cleared = this.npcs.clearWanted('smoke');
+        if (!cleared) {
+          this.hud.showToast(`💨 ปาระเบิดควันเท่ๆ! (เหลือ ${left} ลูก)`, 'good');
+        }
       }
     };
 
@@ -973,7 +998,32 @@ export class GameEngine {
 
     this.player.onTransformChanged = (form) => {
       if (!form) {
-        this.hud.showToast('✨ หมดเวลาแปลงร่างแล้ว ทำความดีสะสมเกจใหม่นะ!', 'normal');
+        this.hud.showToast('✨ หมดเวลาร่างบอสแล้ว ทำความดีหรือตีมอนสะสมเกจใหม่นะ!', 'normal');
+      }
+    };
+
+    this.player.onBossSkillHit = (payload) => {
+      const hitMon = this.monsters.damageMonsterAt(
+        payload.origin,
+        payload.radius,
+        payload.damage,
+        this.player.position,
+        3,
+        payload.label
+      );
+      const hitMission = this.missions.damageEnemiesByBossSkill(payload, this.player);
+      const hitPeer = this.mp.handlePlayerPunch({
+        hitOrigin: payload.origin,
+        radius: payload.radius,
+        damage: payload.damage,
+        isHeroGlove: true,
+        comboStep: 3,
+        isDash: false,
+        activeForm: this.player.activeForm,
+      });
+      this.missions.handleMischiefPropPunch(payload.origin, payload.radius, this.player.position);
+      if (hitMon || hitMission || hitPeer) {
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
       }
     };
 
@@ -997,7 +1047,7 @@ export class GameEngine {
           payload.hitOrigin,
           payload.radius,
           this.player.position,
-          payload.isHeroGlove || payload.activeForm === 'hulk',
+          payload.isHeroGlove || payload.activeForm !== null,
           this.particles,
           this.audio
         );
@@ -1073,12 +1123,40 @@ export class GameEngine {
       }
     };
 
-    this.npcs.onPoliceEscaped = (wasTheft) => {
+    this.npcs.onPoliceEscaped = (wasTheft, escapedStars, method) => {
       this.save.data.stats.policeEscapes += 1;
       this.save.save();
-      this.audio.playPickup();
+
+      if (method === 'spray') {
+        this.audio.playPickup();
+        this.onScoreUpdated();
+        return;
+      }
+
+      const starTable = [0, 35, 75, 140, 240, 400];
+      const baseReward = starTable[Math.max(1, Math.min(5, escapedStars))] ?? 35;
+      const mult = method === 'smoke' ? 0.5 : 1.0;
+      const gained = Math.round(baseReward * mult);
+      const feverGain = Math.round(escapedStars * (method === 'smoke' ? 4 : 7));
+
+      this.save.data.points += gained;
+      this.save.save();
+      this.player.addFever(feverGain, this.save);
+      this.audio.playGoodDeed(Math.min(5, escapedStars));
+      if (escapedStars >= 3) this.particles.spawnCelebration(this.player.position);
+
+      const starIcons = '★'.repeat(escapedStars);
+      this.particles.spawnFloatingText(
+        this.player.position,
+        `😎 หนีตำรวจ ${starIcons} พ้น! +${gained} ⭐`,
+        'good'
+      );
       this.hud.showToast(
-        wasTheft ? '😎 หนีตำรวจพ้นแล้ว! เงินร้อนเป็นของคุณเต็มๆ!' : '😅 หนีคุณตำรวจพ้นแล้ว!',
+        method === 'smoke'
+          ? `💨 ใช้ระเบิดควันหนีตำรวจ ${starIcons} สำเร็จ! รับโบนัส +${gained} ⭐`
+          : wasTheft
+            ? `🏆 หนีตำรวจ ${starIcons} พ้นด้วยฝีมือ! เงินร้อนปลอดภัย + รับโบนัสหนีรอด +${gained} ⭐!`
+            : `🏆 สลัดตำรวจ ${starIcons} หลุดสำเร็จ! รับโบนัสหนีรอด +${gained} ⭐ +${feverGain}% เกจแปลงร่าง!`,
         'good'
       );
       this.onScoreUpdated();
@@ -1480,9 +1558,6 @@ export class GameEngine {
     if (!this.save.spendPoints(price)) return;
 
     this.save.unlockBlackMarketItem(id);
-    if (id === 'shadow_form') {
-      this.save.setSelectedForm('shadow');
-    }
     this.audio.playBuy();
     this.particles.spawnCelebration(this.player.position);
     this.onScoreUpdated();
@@ -1508,13 +1583,26 @@ export class GameEngine {
     if (!this.save.spendPoints(price)) return;
 
     this.save.upgradeSkill(id);
-    if (id === 'max_hearts') {
-      this.player.syncEquipment(this.save);
-    }
+    this.player.syncEquipment(this.save);
     this.audio.playBuy();
     this.particles.spawnCelebration(this.player.position);
     this.onScoreUpdated();
-    this.hud.showToast(`⬆️ อัปเกรด ${def.icon} ${def.name} เป็น Lv.${lv + 1} สำเร็จ!`, 'good');
+    const newLv = lv + 1;
+    let evoNote = '';
+    if (id === 'pet_attack' && (newLv === 2 || newLv === 4)) {
+      evoNote = newLv === 4 ? ' 🌟 สัตว์เลี้ยงวิวัฒนาการขั้นเทพ (ร่างทอง+ออร่า)!' : ' ✨ สัตว์เลี้ยงวิวัฒนาการตัวใหญ่ขึ้น & เท่ขึ้น!';
+    } else if (id === 'power') {
+      evoNote = ' 💪 กล้ามแขนใหญ่ขึ้น!';
+    } else if (id === 'speed') {
+      evoNote = ' ⚡ สายฟ้าความเร็วรอบตัวแรงขึ้น!';
+    } else if (id === 'fever') {
+      evoNote = ' 🔋 แกนพลังงานหน้าอกสว่างขึ้น!';
+    } else if (id === 'fortune') {
+      evoNote = ' 🍀 ดาวนำโชคลอยรอบตัว!';
+    } else if (id === 'max_hearts') {
+      evoNote = ' 💖 เกราะหัวใจทองอัปเกรด!';
+    }
+    this.hud.showToast(`⬆️ อัปเกรด ${def.icon} ${def.name} เป็น Lv.${newLv} สำเร็จ!${evoNote}`, 'good');
   }
 
   private upgradeTown(targetLevel: number): void {
@@ -1695,9 +1783,8 @@ export class GameEngine {
 
       // Dynamic traffic speed scales gently with player's Difficulty Tier!
       const diffTrafficScale = 1 + (this.save.getDifficultyTier() - 1) * 0.06;
-      const trafficTimeScale = this.player.activeForm === 'quicksilver' ? 0.22 : diffTrafficScale;
-      const stopTraffic = this.player.stopSignActiveTimer > 0 || this.player.activeForm === 'gravity';
-      this.traffic.update(dt, stopTraffic, this.player.position, trafficTimeScale);
+      const stopTraffic = this.player.stopSignActiveTimer > 0;
+      this.traffic.update(dt, stopTraffic, this.player.position, diffTrafficScale);
 
       // Check car collision with player (only when on foot!)
       if (!this.vehicles.isDriving && !stopTraffic && !this.missions.activeEscort && this.player.carHitCooldown <= 0) {
@@ -1914,12 +2001,13 @@ export class GameEngine {
     );
     this.hud.updateEventBanner(this.missions.getEventBannerInfo());
     this.hud.updateHeroForms(
-      this.save.data.selectedForm,
+      this.save.data.unlockedBossForms,
+      this.save.data.selectedBossForm,
       this.player.activeForm,
       this.player.feverGauge,
       this.player.formTimer,
       this.player.formMaxDuration,
-      this.save.hasBlackMarketItem('shadow_form')
+      this.player.bossSkillCooldown
     );
 
     this.equipUiTimer -= dt;
