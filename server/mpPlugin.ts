@@ -28,6 +28,7 @@ interface PlayerRoomState {
   hp: number;
   drivingCar: boolean;
   carColor: number;
+  appearance?: { gender: string; hairStyle: string; hairColor: number; shirtColor: number };
 }
 
 interface SharedBossState {
@@ -334,6 +335,7 @@ export function multiplayerWsPlugin(): Plugin {
                 hp: Number(s.hp ?? conn.state.hp),
                 drivingCar: Boolean(s.drivingCar),
                 carColor: Number(s.carColor ?? 0x38bdf8),
+                appearance: s.appearance ?? conn.state.appearance,
               };
               broadcastToRoom(conn.room, { type: 'player_state', player: conn.state }, id);
             } else if (type === 'spawn_room_boss') {

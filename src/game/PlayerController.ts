@@ -201,6 +201,7 @@ export class PlayerController {
     if (this.rig.leftTurboShoe) this.rig.leftTurboShoe.visible = hasTurbo;
     if (this.rig.rightTurboShoe) this.rig.rightTurboShoe.visible = hasTurbo;
 
+    this.rig.setAppearance?.(save.data.appearance);
     this.rig.setHat?.(save.data.equippedHat);
     this.syncPets(save.data.equippedPets);
 

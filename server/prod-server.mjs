@@ -317,6 +317,7 @@ wss.on('connection', (ws) => {
           hp: Number(s.hp ?? conn.state.hp),
           drivingCar: Boolean(s.drivingCar),
           carColor: Number(s.carColor ?? 0x38bdf8),
+          appearance: s.appearance ?? conn.state.appearance,
         };
         broadcastToRoom(conn.room, { type: 'player_state', player: conn.state }, id);
       } else if (type === 'spawn_room_boss') {

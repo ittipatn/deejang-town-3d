@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createSDCharacter, SDCharacterRig } from './CharacterFactory';
 import { createCartoonCar } from './TrafficManager';
 import { lerpAngle, PlayerController, PunchHitPayload } from './PlayerController';
-import { BossType, HatId, HeroFormId, MinimapBlip, PowerUpType, WorldLabel } from './types';
+import { BossType, CharacterAppearance, HatId, HeroFormId, MinimapBlip, PowerUpType, WorldLabel } from './types';
 import { NetPowerUp } from './PowerUpManager';
 import { SaveManager } from './SaveManager';
 import { ParticleSystem } from './ParticleSystem';
@@ -36,6 +36,7 @@ export interface NetPlayerState {
   hp?: number;
   drivingCar?: boolean;
   carColor?: number;
+  appearance?: CharacterAppearance;
 }
 
 interface RemotePlayer {
@@ -51,6 +52,7 @@ interface RemotePlayer {
   hitCooldown: number;
   lastHat: HatId;
   lastForm: HeroFormId | null;
+  lastAppearanceSig: string;
 }
 
 export interface LeaderboardEntry {
@@ -249,6 +251,7 @@ export class MultiplayerManager {
         hitCooldown: 0,
         lastHat: 'none',
         lastForm: null,
+        lastAppearanceSig: '',
       };
       this.peers.set(state.id, peer);
     } else {
@@ -287,6 +290,13 @@ export class MultiplayerManager {
     if (peer.rig.carryBag) peer.rig.carryBag.visible = state.carryingWallet;
     if (peer.rig.headKitten) peer.rig.headKitten.visible = state.carryingKitten;
 
+    if (state.appearance) {
+      const sig = `${state.appearance.gender}_${state.appearance.hairStyle}_${state.appearance.hairColor}_${state.appearance.shirtColor}`;
+      if (sig !== peer.lastAppearanceSig) {
+        peer.lastAppearanceSig = sig;
+        peer.rig.setAppearance?.(state.appearance);
+      }
+    }
     if (state.hat !== peer.lastHat) {
       peer.lastHat = state.hat;
       peer.rig.setHat?.(state.hat);
@@ -580,6 +590,7 @@ export class MultiplayerManager {
             hp: player.hp,
             drivingCar,
             carColor,
+            appearance: save.data.appearance,
           },
         });
       }

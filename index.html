@@ -314,7 +314,7 @@
         <div class="modal-card help-card">
           <div class="modal-header">
             <div>
-              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.5.0</span></h2>
+              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.6.0</span></h2>
               <p>สำรวจเมือง 3D Open World ทำความดีเก็บแต้ม หรือจะลองป่วนดูก็ได้!</p>
             </div>
             <button id="btn-close-help" class="close-btn">✕</button>
@@ -324,7 +324,7 @@
               <h3>🎯 เป้าหมาย &amp; มินิเกมทำความดี (ได้แต้ม ⭐ เอาไว้ซื้อของ!)</h3>
               <ul>
                 <li><b>💰 เก็บกระเป๋าเงินคืนตำรวจ (+45 ⭐):</b> ส่งได้ที่ <b>ป้อมตำรวจกลางเมือง (เหนือ)</b> หรือ <b>ป้อมตำรวจชายหาด (ใต้)</b> (หรือกด <b>Q</b> แอบฮุบเองได้เงินร้อนทันที แต่ติดดาวตำรวจ!)</li>
-                <li><b>👹 ปราบมอนสเตอร์ป่า (+50–95 ⭐ &amp; ลุ้นกล่องแรร์):</b> สไลม์ยักษ์ ก็อบลิน และโกเล็มหินกระจายอยู่ 4 โซนรอบนอก ปราบนับเป็นทำความดี + ลุ้นดรอปกล่องสมบัติปลดล็อกหมวก/สัตว์เลี้ยง/บัฟฟรี</li>
+                <li><b>👹 ปราบมอนสเตอร์ป่า (+50–95 ⭐ &amp; ลุ้นกล่องแรร์):</b> มอนสเตอร์ทุกตัวมีจังหวะเตือนชัดเจนให้หลบ! 🟢 สไลม์กระโดดทับ (ออกจากวงเตือน) • 👺 ก็อบลินพุ่งฟาด (หลบออกด้านข้างจากแถบแดง) • 🗿 โกเล็มทุบพื้น (กระโดด [Space] หรือออกนอกวงแล้วค่อยสวน!)</li>
                 <li><b>🎩 อีเวนต์บอส 4 ชนิด (+270 ⭐+):</b> บอสจอมโจร งูยักษ์ แมงมุม และหมีพายุหมุน สุ่มบุก 5 โซนทั่วเมือง! ช่วยเพื่อนออนไลน์รุมตีพอสลบกด <b>E</b> จับ + ลุ้นกล่องแรร์บอส!</li>
                 <li><b>🗺️ มินิเกมอื่น &amp; สำรวจแมพ:</b> 🦹‍♂️ จับโจร (+85 ⭐+) • 🐱 ช่วยลูกแมว (+65 ⭐) • 👵 พาข้ามถนน (+60 ⭐) • 🗑️ เก็บขยะ (+18 ⭐) • 🗺️ หีบสมบัติลับ 6 มุมแผนที่ (+45 ⭐) • 🏁 แข่งวิ่ง/สเก็ตลอดห่วง (+150 ⭐)</li>
                 <li><b>🔥 คอมโบความดี (สูงสุด x2.0):</b> ทำความดีต่อเนื่องไม่ขาดช่วง + โบนัสตอนกลางคืน +15% 🌙</li>
@@ -369,18 +369,49 @@
       <div id="start-screen" class="start-screen">
         <div class="start-card">
           <button id="btn-open-admin" class="admin-open-btn" title="ผู้ดูแลระบบรีเซ็ทห้อง">🔑 Admin</button>
-          <div class="start-badge">3D SD OPEN WORLD • v1.5.0</div>
+          <div class="start-badge">3D SD OPEN WORLD • v1.6.0</div>
           <h1 class="start-title">ดีจังทาวน์ <span>DeeJang Town</span></h1>
           <p class="start-subtitle">
-            ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก!<br />
-            เก็บเงินคืนตำรวจ • ไล่ต่อยจับโจร • ช่วยคุณยายข้ามถนน • สะสมแต้มซื้ออุปกรณ์ฮีโร่<br />
-            <small>(หรือจะแอบต่อยชาวบ้านเล่นก็ได้นะ... แต่แต้มติดลบและตำรวจไล่นะเออ!)</small>
+            ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก! เก็บเงินคืนตำรวจ • ปราบมอนสเตอร์/บอส • ซิ่งรถสไตล์ GTA
           </p>
-          <div class="start-features">
-            <div class="feat-chip">🌐 Multiplayer ออนไลน์</div>
-            <div class="feat-chip">🥊 ต่อยเพื่อน & แย่งเงิน</div>
-            <div class="feat-chip">⚡ แปลงร่าง 5 สาย</div>
-            <div class="feat-chip">🎩 อีเวนต์บอส</div>
+          <div class="cc-panel">
+            <div class="cc-title">🎨 แต่งตัวละครฮีโร่ของคุณ</div>
+            <div class="cc-row">
+              <span class="cc-label">เพศ</span>
+              <div class="cc-pills">
+                <button type="button" class="cc-pill active" data-cc-gender="boy">👦 ผู้ชาย</button>
+                <button type="button" class="cc-pill" data-cc-gender="girl">👧 ผู้หญิง</button>
+              </div>
+            </div>
+            <div class="cc-row">
+              <span class="cc-label">ทรงผม</span>
+              <div class="cc-pills">
+                <button type="button" class="cc-pill active" data-cc-hair="spiky">⚡ ตั้งเท่</button>
+                <button type="button" class="cc-pill" data-cc-hair="bob">👧 บ๊อบ</button>
+                <button type="button" class="cc-pill" data-cc-hair="twintails">🎀 ทวินเทล</button>
+                <button type="button" class="cc-pill" data-cc-hair="ponytail">🐴 หางม้า</button>
+                <button type="button" class="cc-pill" data-cc-hair="curly">☁️ ฟูน่ารัก</button>
+              </div>
+            </div>
+            <div class="cc-row">
+              <span class="cc-label">สีผม</span>
+              <div class="cc-swatches">
+                <button type="button" class="cc-swatch active" data-cc-haircolor="3875604" style="background:#3b2314" title="น้ำตาลเข้ม"></button>
+                <button type="button" class="cc-swatch" data-cc-haircolor="1120295" style="background:#111827" title="ดำ"></button>
+                <button type="button" class="cc-swatch" data-cc-haircolor="16096779" style="background:#f59e0b" title="บลอนด์ทอง"></button>
+                <button type="button" class="cc-swatch" data-cc-haircolor="16020150" style="background:#f472b6" title="ชมพูซากุระ"></button>
+                <button type="button" class="cc-swatch" data-cc-haircolor="3718648" style="background:#38bdf8" title="ฟ้าอนิเมะ"></button>
+              </div>
+              <span class="cc-label cc-label-right">สีเสื้อ</span>
+              <div class="cc-swatches">
+                <button type="button" class="cc-swatch active" data-cc-shirtcolor="3718648" style="background:#38bdf8" title="ฟ้าฮีโร่"></button>
+                <button type="button" class="cc-swatch" data-cc-shirtcolor="16478597" style="background:#fb7185" title="ชมพูพาสเทล"></button>
+                <button type="button" class="cc-swatch" data-cc-shirtcolor="15680580" style="background:#ef4444" title="แดงเพลิง"></button>
+                <button type="button" class="cc-swatch" data-cc-shirtcolor="3462041" style="background:#34d399" title="เขียวมิ้นต์"></button>
+                <button type="button" class="cc-swatch" data-cc-shirtcolor="16436245" style="background:#facc15" title="เหลืองซันนี่"></button>
+                <button type="button" class="cc-swatch" data-cc-shirtcolor="11031807" style="background:#a855f7" title="ม่วงกาแล็กซี"></button>
+              </div>
+            </div>
           </div>
           <div class="mp-join-box">
             <label class="mp-field">
@@ -428,7 +459,7 @@
       </div>
 
       <!-- Subtle Always-Visible Game Version Tag -->
-      <div class="game-version-tag">v1.5.0</div>
+      <div class="game-version-tag">v1.6.0</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

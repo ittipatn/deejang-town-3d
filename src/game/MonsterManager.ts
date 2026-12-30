@@ -8,11 +8,14 @@ import { ParticleSystem } from './ParticleSystem';
 import { GACHA_POOL } from './ShopSystem';
 
 export type MonsterType = 'slime' | 'goblin' | 'golem';
+type MonsterAttackPhase = 'idle' | 'windup' | 'strike' | 'recover';
 
 interface WildMonster {
   id: string;
   type: MonsterType;
   mesh: THREE.Group;
+  warningRing: THREE.Mesh;
+  warningLane: THREE.Mesh;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   velY: number;
@@ -22,6 +25,15 @@ interface WildMonster {
   rewardBase: number;
   hitCooldown: number;
   attackCooldown: number;
+  attackPhase: MonsterAttackPhase;
+  attackTimer: number;
+  attackMaxTimer: number;
+  attackStartX: number;
+  attackStartZ: number;
+  attackTargetX: number;
+  attackTargetZ: number;
+  attackAngle: number;
+  strikeHitFired: boolean;
   stunTimer: number;
   homePos: THREE.Vector3;
   wanderTarget: THREE.Vector3;
@@ -180,6 +192,7 @@ export class MonsterManager {
       const club = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.07, 0.95, 8), toonMat(0x78350f));
       club.position.set(0.55, 1.0, 0.3);
       club.rotation.x = 0.6;
+      club.name = 'm_club';
       body.add(club);
     } else {
       // Rock Golem!
@@ -195,8 +208,10 @@ export class MonsterManager {
       const armL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.25, 0.5), darkStone);
       armL.position.set(-1.02, 1.25, 0.1);
       armL.castShadow = true;
+      armL.name = 'm_arm_l';
       const armR = armL.clone();
       armR.position.x = 1.02;
+      armR.name = 'm_arm_r';
       const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.1), glow);
       eyeL.position.set(-0.2, 2.38, 0.42);
       const eyeR = eyeL.clone();
@@ -216,10 +231,43 @@ export class MonsterManager {
     mesh.position.copy(spot);
     this.scene.add(mesh);
 
+    const ringRadius = type === 'golem' ? 4.6 : 3.2;
+    const warningRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.35, ringRadius, 30),
+      new THREE.MeshBasicMaterial({
+        color: type === 'golem' ? 0xef4444 : 0x06b6d4,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.5,
+      })
+    );
+    warningRing.rotation.x = -Math.PI / 2;
+    warningRing.position.set(spot.x, 0.22, spot.z);
+    warningRing.visible = false;
+    this.scene.add(warningRing);
+
+    const laneGeo = new THREE.PlaneGeometry(2.2, 8.6);
+    laneGeo.rotateX(-Math.PI / 2);
+    laneGeo.translate(0, 0, 4.3);
+    const warningLane = new THREE.Mesh(
+      laneGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.48,
+      })
+    );
+    warningLane.position.set(spot.x, 0.23, spot.z);
+    warningLane.visible = false;
+    this.scene.add(warningLane);
+
     this.monsters.push({
       id: `mon_${this.seq++}`,
       type,
       mesh,
+      warningRing,
+      warningLane,
       position: spot.clone(),
       velocity: new THREE.Vector3(),
       velY: 0,
@@ -229,6 +277,15 @@ export class MonsterManager {
       rewardBase,
       hitCooldown: 0,
       attackCooldown: 1.5,
+      attackPhase: 'idle',
+      attackTimer: 0,
+      attackMaxTimer: 1,
+      attackStartX: spot.x,
+      attackStartZ: spot.z,
+      attackTargetX: spot.x,
+      attackTargetZ: spot.z,
+      attackAngle: 0,
+      strikeHitFired: false,
       stunTimer: 0,
       homePos: spot.clone(),
       wanderTarget: spot.clone(),
@@ -307,7 +364,15 @@ export class MonsterManager {
       hitAny = true;
       m.hitCooldown = 0.22;
       m.hp = Math.max(0, m.hp - damage);
-      m.stunTimer = comboStep === 3 ? 0.65 : 0.35;
+      if (comboStep === 3) {
+        // Heavy Uppercut interrupts monster wind-up!
+        m.attackPhase = 'idle';
+        m.warningRing.visible = false;
+        m.warningLane.visible = false;
+        m.stunTimer = 0.65;
+      } else if (m.attackPhase === 'idle' || m.attackPhase === 'recover') {
+        m.stunTimer = 0.35;
+      }
 
       const push = m.position.clone().sub(fromPos).setY(0);
       if (push.lengthSq() < 0.01) push.set(1, 0, 0);
@@ -355,6 +420,8 @@ export class MonsterManager {
     const m = this.monsters[index];
     const meta = MONSTER_META[m.type];
     this.scene.remove(m.mesh);
+    this.scene.remove(m.warningRing);
+    this.scene.remove(m.warningLane);
     this.monsters.splice(index, 1);
 
     this.particles.spawnCelebration(m.position);
@@ -503,8 +570,16 @@ export class MonsterManager {
         }
       }
 
+      const body = m.mesh.getObjectByName('m_body');
+      const armL = m.mesh.getObjectByName('m_arm_l');
+      const armR = m.mesh.getObjectByName('m_arm_r');
+      const club = m.mesh.getObjectByName('m_club');
+
       if (m.stunTimer > 0) {
         m.stunTimer -= dt;
+        m.warningRing.visible = false;
+        m.warningLane.visible = false;
+        if (body) body.scale.set(1, 1, 1);
         const nx = m.position.x + m.velocity.x * dt;
         const nz = m.position.z + m.velocity.z * dt;
         if (!collidesWithBoxes(nx, m.position.z, 0.8, colliders)) m.position.x = nx;
@@ -516,17 +591,186 @@ export class MonsterManager {
         continue;
       }
 
+      // =========================================================================
+      // DISTINCT TELEGRAPHED DODGEABLE ATTACK STATE MACHINE PER MONSTER TYPE!
+      // =========================================================================
+      if (m.attackPhase === 'windup') {
+        m.attackTimer -= dt;
+        const prog = 1 - Math.max(0, m.attackTimer / Math.max(0.01, m.attackMaxTimer));
+        m.mesh.rotation.y = m.attackAngle;
+        m.mesh.position.copy(m.position);
+
+        if (m.type === 'slime') {
+          // 🟢 Slime squashes flat before leaping onto the marked landing circle!
+          if (body) body.scale.set(1 + prog * 0.38, 1 - prog * 0.45, 1 + prog * 0.38);
+          m.warningRing.visible = true;
+          m.warningRing.position.set(m.attackTargetX, 0.22, m.attackTargetZ);
+          m.warningRing.scale.setScalar(0.35 + prog * 0.65);
+          (m.warningRing.material as THREE.MeshBasicMaterial).color.setHex(prog > 0.7 ? 0xef4444 : 0x06b6d4);
+        } else if (m.type === 'goblin') {
+          // 👺 Goblin leans back winding up club along a clear orange-red dash lane!
+          if (body) body.rotation.x = -prog * 0.32;
+          if (club) club.rotation.x = 0.6 - prog * 1.4;
+          m.warningLane.visible = true;
+          m.warningLane.position.set(m.position.x, 0.23, m.position.z);
+          m.warningLane.rotation.y = m.attackAngle;
+          (m.warningLane.material as THREE.MeshBasicMaterial).color.setHex(prog > 0.7 ? 0xef4444 : 0xf97316);
+        } else {
+          // 🗿 Golem raises both stone arms overhead + expanding ground shockwave circle!
+          if (armL) armL.position.y = 1.25 + prog * 1.15;
+          if (armR) armR.position.y = 1.25 + prog * 1.15;
+          if (body) body.position.x = Math.sin(prog * 35) * 0.08;
+          m.warningRing.visible = true;
+          m.warningRing.position.set(m.position.x, 0.22, m.position.z);
+          m.warningRing.scale.setScalar(0.3 + prog * 0.7);
+          (m.warningRing.material as THREE.MeshBasicMaterial).color.setHex(prog > 0.72 ? 0xef4444 : 0xf97316);
+        }
+
+        if (m.attackTimer <= 0) {
+          m.attackPhase = 'strike';
+          m.strikeHitFired = false;
+          m.attackStartX = m.position.x;
+          m.attackStartZ = m.position.z;
+          m.attackMaxTimer = m.type === 'slime' ? 0.48 : m.type === 'goblin' ? 0.36 : 0.22;
+          m.attackTimer = m.attackMaxTimer;
+          if (m.type === 'slime') this.audio.playJump();
+          else if (m.type === 'goblin') this.audio.playDash();
+          else this.audio.playBossSlam();
+        }
+        continue;
+      }
+
+      if (m.attackPhase === 'strike') {
+        m.attackTimer -= dt;
+        const prog = 1 - Math.max(0, m.attackTimer / Math.max(0.01, m.attackMaxTimer));
+
+        if (m.type === 'slime') {
+          const nx = THREE.MathUtils.lerp(m.attackStartX, m.attackTargetX, prog);
+          const nz = THREE.MathUtils.lerp(m.attackStartZ, m.attackTargetZ, prog);
+          if (!collidesWithBoxes(nx, nz, 0.8, colliders)) {
+            m.position.x = Math.max(-limit, Math.min(limit, nx));
+            m.position.z = Math.max(-limit, Math.min(limit, nz));
+          }
+          m.position.y = Math.sin(prog * Math.PI) * 3.8;
+          if (body) body.scale.set(0.85, 1.25, 0.85);
+          m.mesh.position.copy(m.position);
+
+          if (m.attackTimer <= 0) {
+            m.position.y = 0;
+            m.warningRing.visible = false;
+            this.particles.spawnHitBurst(m.position.clone().add(new THREE.Vector3(0, 0.4, 0)), true);
+            const distLand = Math.hypot(player.position.x - m.attackTargetX, player.position.z - m.attackTargetZ);
+            if (!isDrivingCar && distLand <= 3.2 && player.position.y < 1.2) {
+              player.applyBossKnockback(m.position, this.particles, this.audio, '🟢 โดนสไลม์กระโดดทับ!');
+            }
+            m.attackPhase = 'recover';
+            m.attackMaxTimer = 0.95;
+            m.attackTimer = 0.95;
+          }
+        } else if (m.type === 'goblin') {
+          m.warningLane.visible = false;
+          const dashSpd = 23;
+          const nx = m.position.x + Math.sin(m.attackAngle) * dashSpd * dt;
+          const nz = m.position.z + Math.cos(m.attackAngle) * dashSpd * dt;
+          if (!collidesWithBoxes(nx, m.position.z, 0.75, colliders)) m.position.x = nx;
+          if (!collidesWithBoxes(m.position.x, nz, 0.75, colliders)) m.position.z = nz;
+          m.position.x = Math.max(-limit, Math.min(limit, m.position.x));
+          m.position.z = Math.max(-limit, Math.min(limit, m.position.z));
+          m.mesh.position.copy(m.position);
+          if (body) body.rotation.x = 0.28;
+          if (club) club.rotation.x = 1.65;
+
+          const distDash = Math.hypot(player.position.x - m.position.x, player.position.z - m.position.z);
+          if (!m.strikeHitFired && !isDrivingCar && distDash < 1.85) {
+            m.strikeHitFired = true;
+            player.applyBossKnockback(m.position, this.particles, this.audio, '👺 โดนก็อบลินพุ่งฟาด!');
+          }
+
+          if (m.attackTimer <= 0) {
+            m.attackPhase = 'recover';
+            m.attackMaxTimer = 1.05;
+            m.attackTimer = 1.05;
+          }
+        } else {
+          if (armL) armL.position.y = 0.85;
+          if (armR) armR.position.y = 0.85;
+          if (body) body.position.x = 0;
+          if (!m.strikeHitFired) {
+            m.strikeHitFired = true;
+            m.warningRing.visible = false;
+            this.particles.spawnHitBurst(m.position.clone().add(new THREE.Vector3(0, 0.5, 0)), true);
+            this.cb.onCombatJuice(0.35, 0);
+            const distQuake = Math.hypot(player.position.x - m.position.x, player.position.z - m.position.z);
+            if (!isDrivingCar && distQuake <= 4.6 && player.position.y < 1.15) {
+              player.applyBossKnockback(m.position, this.particles, this.audio, '🗿 โดนคลื่นกระแทกโกเล็ม! (กระโดดหลบได้)');
+            }
+          }
+          if (m.attackTimer <= 0) {
+            m.attackPhase = 'recover';
+            m.attackMaxTimer = 1.35;
+            m.attackTimer = 1.35;
+          }
+        }
+        continue;
+      }
+
+      if (m.attackPhase === 'recover') {
+        m.attackTimer -= dt;
+        m.warningRing.visible = false;
+        m.warningLane.visible = false;
+        if (body) {
+          body.scale.set(1.08, 0.9, 1.08);
+          body.rotation.x *= 0.85;
+          body.position.x = 0;
+        }
+        if (armL) armL.position.y = THREE.MathUtils.lerp(armL.position.y, 1.25, Math.min(1, dt * 4));
+        if (armR) armR.position.y = THREE.MathUtils.lerp(armR.position.y, 1.25, Math.min(1, dt * 4));
+        if (club) club.rotation.x = THREE.MathUtils.lerp(club.rotation.x, 0.6, Math.min(1, dt * 5));
+        m.mesh.position.copy(m.position);
+        if (m.attackTimer <= 0) {
+          m.attackPhase = 'idle';
+          m.attackCooldown = m.type === 'golem' ? 2.4 : m.type === 'slime' ? 2.1 : 1.9;
+          if (body) {
+            body.scale.set(1, 1, 1);
+            body.rotation.x = 0;
+          }
+        }
+        continue;
+      }
+
+      // Reset idle visual pose
+      m.warningRing.visible = false;
+      m.warningLane.visible = false;
+      if (body) {
+        body.scale.set(1, 1, 1);
+        body.rotation.x = 0;
+        body.position.x = 0;
+      }
+      if (armL) armL.position.y = 1.25;
+      if (armR) armR.position.y = 1.25;
+      if (club) club.rotation.x = 0.6;
+
       const toP = player.position.clone().sub(m.position).setY(0);
       const distP = toP.length();
       const moveDir = new THREE.Vector3();
 
+      // Trigger Telegraphed Signature Attack when in each monster's ideal range!
+      const triggerRange = m.type === 'goblin' ? 7.8 : m.type === 'slime' ? 6.2 : 4.5;
+      if (distP < triggerRange && m.attackCooldown <= 0 && !player.isKnockedOut() && !isDrivingCar) {
+        m.attackPhase = 'windup';
+        m.attackAngle = Math.atan2(toP.x, toP.z);
+        m.attackTargetX = player.position.x;
+        m.attackTargetZ = player.position.z;
+        m.attackMaxTimer = m.type === 'golem' ? 1.15 : m.type === 'slime' ? 0.88 : 0.78;
+        m.attackTimer = m.attackMaxTimer;
+        m.yaw = m.attackAngle;
+        m.mesh.rotation.y = m.yaw;
+        this.audio.playAlert();
+        continue;
+      }
+
       if (distP < 19 && !player.isKnockedOut()) {
         moveDir.copy(toP).normalize();
-        // Monster melee bump attack if right next to player
-        if (distP < 2.0 && m.attackCooldown <= 0 && !isDrivingCar) {
-          m.attackCooldown = 1.65;
-          player.applyBossKnockback(m.position, this.particles, this.audio, `${meta.icon} โดน${meta.name}ซัด!`);
-        }
       } else {
         const toW = m.wanderTarget.clone().sub(m.position).setY(0);
         if (toW.length() < 1.8) {
@@ -536,7 +780,7 @@ export class MonsterManager {
         }
       }
 
-      const spd = distP < 16 ? meta.speed * 1.15 : meta.speed * 0.65;
+      const spd = distP < 19 ? meta.speed * 1.12 : meta.speed * 0.65;
       const nx = m.position.x + moveDir.x * spd * dt;
       const nz = m.position.z + moveDir.z * spd * dt;
       if (!collidesWithBoxes(nx, m.position.z, 0.8, colliders)) m.position.x = nx;
@@ -550,7 +794,6 @@ export class MonsterManager {
 
       // Cute bouncy walk animation
       m.phase += dt * (m.type === 'slime' ? 7 : 8.5);
-      const body = m.mesh.getObjectByName('m_body');
       if (body) {
         body.position.y = Math.abs(Math.sin(m.phase)) * (m.type === 'slime' ? 0.45 : 0.18);
       }
@@ -587,11 +830,25 @@ export class MonsterManager {
     const labels: WorldLabel[] = [];
     for (const m of this.monsters) {
       const meta = MONSTER_META[m.type];
+      let text = `${meta.icon} ${meta.name} (${m.hp}/${m.maxHp})`;
+      let cls = 'mission-kitten';
+      if (m.attackPhase === 'windup') {
+        cls = 'mission-thief';
+        text =
+          m.type === 'slime'
+            ? '⚠️ สไลม์กำลังกระโดดทับ! ออกจากวง!'
+            : m.type === 'goblin'
+              ? '⚠️ ก็อบลินเตรียมพุ่ง! หลบด้านข้าง!'
+              : '⚠️ โกเล็มเตรียมทุบ! กระโดด/ออกวง!';
+      } else if (m.attackPhase === 'recover') {
+        cls = 'mission-trash';
+        text = `💫 ${meta.name} พักเหนื่อย! รีบสวน! (${m.hp}/${m.maxHp})`;
+      }
       labels.push({
         id: m.id,
         position: m.position.clone().add(new THREE.Vector3(0, m.type === 'golem' ? 3.2 : 2.3, 0)),
-        text: `${meta.icon} ${meta.name} (${m.hp}/${m.maxHp})`,
-        className: 'mission-kitten',
+        text,
+        className: cls,
       });
     }
     for (const c of this.lootChests) {

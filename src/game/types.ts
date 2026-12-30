@@ -31,6 +31,16 @@ export type HatId =
 
 export type PetId = 'none' | 'shiba' | 'lucky_cat' | 'owl' | 'mini_dragon';
 
+export type GenderId = 'boy' | 'girl';
+export type HairStyleId = 'spiky' | 'bob' | 'twintails' | 'ponytail' | 'curly';
+
+export interface CharacterAppearance {
+  gender: GenderId;
+  hairStyle: HairStyleId;
+  hairColor: number;
+  shirtColor: number;
+}
+
 export type PowerUpType = 'speed' | 'thunder' | 'shield' | 'magnet' | 'fever';
 
 export interface PowerUpDef {
@@ -248,6 +258,7 @@ export interface SaveData {
   equippedHat: HatId;
   unlockedPets: PetId[];
   equippedPets: PetId[];
+  appearance: CharacterAppearance;
   selectedForm: HeroFormId;
   questsCompleted: number;
   unlockedAchievements: AchievementId[];

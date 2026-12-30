@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FaceMood, getFaceTexture, toonMat } from './ToonMaterials';
-import { HatId, HeroFormId, PetId } from './types';
+import { CharacterAppearance, HatId, HeroFormId, PetId } from './types';
 
 export type CharacterArchetype = 'player' | 'civilian' | 'elder' | 'kid' | 'police' | 'thief' | 'boss';
 
@@ -44,6 +44,7 @@ export interface SDCharacterRig {
   setHat?: (hat: HatId) => void;
   setHeroFormVisual?: (form: HeroFormId | null) => void;
   setHeldGun?: (kind: 'water' | 'star' | null) => void;
+  setAppearance?: (app: CharacterAppearance) => void;
   animate: (
     dt: number,
     speedRatio: number,
@@ -736,24 +737,35 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
   headGroup.add(backHair);
 
   let headKitten: THREE.Group | undefined;
+  let playerHairSlot: THREE.Group | undefined;
+  let skirtMesh: THREE.Mesh | undefined;
+  let girlLashGroup: THREE.Group | undefined;
 
   if (opts.archetype === 'player') {
-    for (let i = -2; i <= 2; i++) {
-      const bang = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.26, 7), hairMat);
-      bang.position.set(i * 0.14, 0.34, 0.49 - Math.abs(i) * 0.05);
-      bang.rotation.x = Math.PI + 0.25;
-      bang.rotation.z = i * 0.12;
-      headGroup.add(bang);
-    }
-    const ahoge = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.32, 7), hairMat);
-    ahoge.position.set(0.04, 0.68, 0.06);
-    ahoge.rotation.z = -0.45;
-    headGroup.add(ahoge);
+    // Cute pleated skirt flare toggled when gender === 'girl'
+    skirtMesh = new THREE.Mesh(new THREE.ConeGeometry(0.49, 0.38, 16, 1, true), pantsMat);
+    skirtMesh.position.set(0, 0.64, 0);
+    skirtMesh.visible = false;
+    bodyGroup.add(skirtMesh);
 
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.05, 8, 22), toonMat(0xef4444));
-    band.rotation.x = Math.PI / 2 - 0.15;
-    band.position.y = 0.26;
-    headGroup.add(band);
+    // Subtle cute eyelashes + extra rosy cheeks for girl style
+    girlLashGroup = new THREE.Group();
+    const lashMat = toonMat(0x1e293b);
+    const blushMat = toonMat(0xfb7185, { transparent: true, opacity: 0.55 });
+    for (const sx of [-1, 1]) {
+      const lash = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.03, 0.03), lashMat);
+      lash.position.set(sx * 0.25, 0.06, 0.55);
+      lash.rotation.z = sx * 0.32;
+      const blush = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), blushMat);
+      blush.scale.set(1.2, 0.6, 0.3);
+      blush.position.set(sx * 0.31, -0.1, 0.51);
+      girlLashGroup.add(lash, blush);
+    }
+    girlLashGroup.visible = false;
+    headGroup.add(girlLashGroup);
+
+    playerHairSlot = new THREE.Group();
+    headGroup.add(playerHairSlot);
 
     // Cute rescued kitten rides right on top of the player's head!
     headKitten = createCuteKitten(0xfb923c);
@@ -1139,6 +1151,104 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     }
   };
 
+  const setAppearance = (app: CharacterAppearance) => {
+    shirtMat.color.setHex(app.shirtColor);
+    hairMat.color.setHex(app.hairColor);
+    if (skirtMesh) skirtMesh.visible = app.gender === 'girl';
+    if (girlLashGroup) girlLashGroup.visible = app.gender === 'girl';
+
+    if (!playerHairSlot) return;
+    while (playerHairSlot.children.length > 0) {
+      playerHairSlot.remove(playerHairSlot.children[0]);
+    }
+
+    const accentMat = toonMat(app.gender === 'girl' ? 0xf472b6 : 0xef4444);
+
+    if (app.hairStyle === 'spiky') {
+      for (let i = -2; i <= 2; i++) {
+        const bang = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.27, 7), hairMat);
+        bang.position.set(i * 0.14, 0.34, 0.49 - Math.abs(i) * 0.05);
+        bang.rotation.x = Math.PI + 0.25;
+        bang.rotation.z = i * 0.12;
+        playerHairSlot.add(bang);
+      }
+      const ahoge = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.32, 7), hairMat);
+      ahoge.position.set(0.04, 0.68, 0.06);
+      ahoge.rotation.z = -0.45;
+      playerHairSlot.add(ahoge);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.05, 8, 22), accentMat);
+      band.rotation.x = Math.PI / 2 - 0.15;
+      band.position.y = 0.26;
+      playerHairSlot.add(band);
+    } else if (app.hairStyle === 'bob') {
+      for (let i = -2; i <= 2; i++) {
+        const bang = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), hairMat);
+        bang.position.set(i * 0.16, 0.36, 0.47 - Math.abs(i) * 0.04);
+        playerHairSlot.add(bang);
+      }
+      for (const sx of [-1, 1]) {
+        const sideLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.42, 6, 8), hairMat);
+        sideLock.position.set(sx * 0.52, -0.1, 0.14);
+        playerHairSlot.add(sideLock);
+      }
+      const clip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.06), accentMat);
+      clip.position.set(0.34, 0.35, 0.5);
+      clip.rotation.z = -0.25;
+      playerHairSlot.add(clip);
+    } else if (app.hairStyle === 'twintails') {
+      for (let i = -1; i <= 1; i++) {
+        const bang = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), hairMat);
+        bang.position.set(i * 0.2, 0.36, 0.48);
+        playerHairSlot.add(bang);
+      }
+      for (const sx of [-1, 1]) {
+        const tie = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), accentMat);
+        tie.position.set(sx * 0.62, 0.24, -0.08);
+        const tail = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.72, 10), hairMat);
+        tail.position.set(sx * 0.76, -0.14, -0.12);
+        tail.rotation.z = sx * 0.32;
+        tail.rotation.x = Math.PI;
+        tail.castShadow = true;
+        playerHairSlot.add(tie, tail);
+      }
+    } else if (app.hairStyle === 'ponytail') {
+      for (let i = -1; i <= 1; i++) {
+        const bang = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.24, 7), hairMat);
+        bang.position.set(i * 0.18, 0.35, 0.48);
+        bang.rotation.x = Math.PI + 0.22;
+        playerHairSlot.add(bang);
+      }
+      const tie = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.05, 8, 12), accentMat);
+      tie.position.set(0, 0.34, -0.56);
+      const pony = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.85, 10), hairMat);
+      pony.position.set(0, -0.06, -0.74);
+      pony.rotation.x = Math.PI - 0.35;
+      pony.castShadow = true;
+      playerHairSlot.add(tie, pony);
+    } else {
+      // Fluffy curly hair puffs!
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), hairMat);
+        puff.position.set(Math.cos(ang) * 0.52, 0.36 + (i % 2) * 0.14, Math.sin(ang) * 0.48);
+        puff.castShadow = true;
+        playerHairSlot.add(puff);
+      }
+      const topPuff = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), hairMat);
+      topPuff.position.set(0, 0.62, 0);
+      playerHairSlot.add(topPuff);
+    }
+  };
+
+  if (opts.archetype === 'player') {
+    setAppearance({
+      gender: 'boy',
+      hairStyle: 'spiky',
+      hairColor,
+      shirtColor,
+    });
+  }
+
   return {
     root,
     bodyGroup,
@@ -1169,6 +1279,7 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     setHat,
     setHeroFormVisual,
     setHeldGun,
+    setAppearance,
     animate,
   };
 }

@@ -30,7 +30,17 @@ import { HudController } from '../ui/HudController';
 import { ShopModal, ShopTab } from '../ui/ShopModal';
 import { GachaModal } from '../ui/GachaModal';
 import { AchievementModal } from '../ui/AchievementModal';
-import { BlackMarketItemId, GachaEntry, HeroFormId, POWER_UP_DEFS, ShopItemId, SkillUpgradeId } from './types';
+import {
+  BlackMarketItemId,
+  CharacterAppearance,
+  GachaEntry,
+  GenderId,
+  HairStyleId,
+  HeroFormId,
+  POWER_UP_DEFS,
+  ShopItemId,
+  SkillUpgradeId,
+} from './types';
 
 export class GameEngine {
   private renderer: THREE.WebGLRenderer;
@@ -1045,6 +1055,63 @@ export class GameEngine {
     const eventBanner = document.getElementById('event-banner')!;
     const nameInput = document.getElementById('input-player-name') as HTMLInputElement;
     const roomInput = document.getElementById('input-room-code') as HTMLInputElement;
+    const genderBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cc-gender]'));
+    const hairBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cc-hair]'));
+    const hairColorBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cc-haircolor]'));
+    const shirtColorBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cc-shirtcolor]'));
+
+    const syncCreatorUi = () => {
+      const app: CharacterAppearance = this.save.data.appearance;
+      genderBtns.forEach((b) => b.classList.toggle('active', b.dataset.ccGender === app.gender));
+      hairBtns.forEach((b) => b.classList.toggle('active', b.dataset.ccHair === app.hairStyle));
+      hairColorBtns.forEach((b) =>
+        b.classList.toggle('active', Number(b.dataset.ccHaircolor) === app.hairColor)
+      );
+      shirtColorBtns.forEach((b) =>
+        b.classList.toggle('active', Number(b.dataset.ccShirtcolor) === app.shirtColor)
+      );
+      this.player.rig.setAppearance?.(app);
+    };
+
+    genderBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        const g = (b.dataset.ccGender as GenderId) || 'boy';
+        const nextHair: HairStyleId =
+          g === 'girl' && this.save.data.appearance.hairStyle === 'spiky'
+            ? 'twintails'
+            : g === 'boy' && this.save.data.appearance.hairStyle === 'twintails'
+              ? 'spiky'
+              : this.save.data.appearance.hairStyle;
+        this.save.setAppearance({ ...this.save.data.appearance, gender: g, hairStyle: nextHair });
+        syncCreatorUi();
+      })
+    );
+    hairBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        const hs = (b.dataset.ccHair as HairStyleId) || 'spiky';
+        this.save.setAppearance({ ...this.save.data.appearance, hairStyle: hs });
+        syncCreatorUi();
+      })
+    );
+    hairColorBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        const hc = Number(b.dataset.ccHaircolor);
+        if (Number.isFinite(hc)) {
+          this.save.setAppearance({ ...this.save.data.appearance, hairColor: hc });
+          syncCreatorUi();
+        }
+      })
+    );
+    shirtColorBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        const sc = Number(b.dataset.ccShirtcolor);
+        if (Number.isFinite(sc)) {
+          this.save.setAppearance({ ...this.save.data.appearance, shirtColor: sc });
+          syncCreatorUi();
+        }
+      })
+    );
+    syncCreatorUi();
     const openAdminBtn = document.getElementById('btn-open-admin')!;
     const adminModal = document.getElementById('admin-modal')!;
     const closeAdminBtn = document.getElementById('btn-close-admin')!;
@@ -1484,9 +1551,12 @@ export class GameEngine {
     }
 
     if (!this.started) {
-      const camAng = t * 0.16;
-      this.camera.position.set(Math.sin(camAng) * 34, 18, Math.cos(camAng) * 34);
-      this.camera.lookAt(0, 2, 0);
+      // Live 3D Character Creator preview framing the player's SD avatar in front of town!
+      this.player.rig.root.rotation.y = Math.sin(t * 0.7) * 0.75;
+      this.player.rig.animate(dt, 0, false, 0, false);
+      const p = this.player.position;
+      this.camera.position.set(p.x - 1.6, 2.35, p.z + 5.2);
+      this.camera.lookAt(p.x + 1.35, 1.35, p.z);
       this.traffic.update(dt, false, null, 1);
       this.renderer.render(this.scene, this.camera);
       return;

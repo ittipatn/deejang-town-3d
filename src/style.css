@@ -2622,3 +2622,104 @@ body,
   color: #ffffff;
   border-color: #fde047;
 }
+
+/* Start-Screen Character Creator Panel */
+.cc-panel {
+  margin: 12px 0 14px;
+  background: #f8fafc;
+  border: 2.5px solid #cbd5e1;
+  border-radius: 18px;
+  padding: 10px 12px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cc-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+  text-align: center;
+}
+
+.cc-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cc-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  min-width: 46px;
+}
+
+.cc-label-right {
+  margin-left: auto;
+  min-width: auto;
+}
+
+.cc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cc-pill {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 2px solid #cbd5e1;
+  background: #ffffff;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.cc-pill.active {
+  background: linear-gradient(135deg, #38bdf8, #2563eb);
+  color: #ffffff;
+  border-color: var(--ink);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.cc-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cc-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(36, 48, 71, 0.35);
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+.cc-swatch.active {
+  border-color: var(--ink);
+  transform: scale(1.22);
+  box-shadow: 0 0 0 2px #fde047;
+}
+
+@media (max-width: 960px), (pointer: coarse) {
+  .cc-panel {
+    margin: 8px 0 10px;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .cc-pill {
+    font-size: 11px;
+    padding: 3px 7px;
+  }
+  .cc-swatch {
+    width: 19px;
+    height: 19px;
+  }
+}

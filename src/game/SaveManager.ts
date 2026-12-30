@@ -1,6 +1,7 @@
 import {
   AchievementId,
   BlackMarketItemId,
+  CharacterAppearance,
   HatId,
   HeroFormId,
   PetId,
@@ -31,6 +32,12 @@ export function createDefaultSave(): SaveData {
     equippedHat: 'none',
     unlockedPets: ['none'],
     equippedPets: [],
+    appearance: {
+      gender: 'boy',
+      hairStyle: 'spiky',
+      hairColor: 0x3b2314,
+      shirtColor: 0x38bdf8,
+    },
     selectedForm: 'hulk',
     questsCompleted: 0,
     unlockedAchievements: [],
@@ -88,6 +95,10 @@ export class SaveManager {
         equippedHat: parsed.equippedHat ?? 'none',
         unlockedPets: Array.isArray(parsed.unlockedPets) ? (parsed.unlockedPets as PetId[]) : ['none'],
         equippedPets,
+        appearance: {
+          ...def.appearance,
+          ...(parsed.appearance ?? {}),
+        },
         selectedForm: parsed.selectedForm ?? 'hulk',
         questsCompleted: typeof parsed.questsCompleted === 'number' ? parsed.questsCompleted : 0,
         unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
@@ -265,6 +276,11 @@ export class SaveManager {
 
   setSelectedForm(id: HeroFormId): void {
     this.data.selectedForm = id;
+    this.save();
+  }
+
+  setAppearance(app: CharacterAppearance): void {
+    this.data.appearance = { ...app };
     this.save();
   }
 }
