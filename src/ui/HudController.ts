@@ -43,6 +43,10 @@ export class HudController {
   private carrySubEl = document.getElementById('carry-sub')!;
   private wantedBannerEl = document.getElementById('wanted-banner')!;
   private wantedSubEl = document.getElementById('wanted-sub')!;
+  private gtaStarsEl = document.getElementById('gta-stars')!;
+  private bustedBannerEl = document.getElementById('busted-banner')!;
+  private bustedSubEl = document.getElementById('busted-sub')!;
+  private bustedTimeout: number | null = null;
   private equippedBarEl = document.getElementById('equipped-bar')!;
   private eventBannerEl = document.getElementById('event-banner')!;
   private eventBannerIconEl = document.getElementById('event-banner-icon')!;
@@ -294,6 +298,10 @@ export class HudController {
         }
       } else if (item.id === 'skateboard') {
         chip.textContent = onSkateboard ? '🛹 กำลังขี่ [T]' : '🛹 สเก็ตบอร์ด [T]';
+      } else if (item.id === 'hero_car') {
+        chip.textContent = '🚙 รถฮีโร่ [J]';
+      } else if (item.id === 'water_blaster') {
+        chip.textContent = '🔫 ปืนฉีดน้ำ [U]';
       } else {
         chip.textContent = `${item.icon} ${item.name}`;
       }
@@ -305,6 +313,12 @@ export class HudController {
       chip.className = `equip-chip ${smokeBombCooldown > 0 ? 'cooldown' : ''}`;
       chip.textContent =
         smokeBombCooldown > 0 ? `💨 ควัน รอ ${Math.ceil(smokeBombCooldown)}s` : '💨 ระเบิดควัน [X]';
+      this.equippedBarEl.appendChild(chip);
+    }
+    if (save.hasBlackMarketItem('banana_trap')) {
+      const chip = document.createElement('div');
+      chip.className = 'equip-chip';
+      chip.textContent = '🍌 เปลือกกล้วย [I]';
       this.equippedBarEl.appendChild(chip);
     }
     if (save.hasBlackMarketItem('sneaky_boots')) {
@@ -329,6 +343,16 @@ export class HudController {
     }
   }
 
+  showBustedBanner(subText: string): void {
+    this.bustedSubEl.textContent = subText;
+    this.bustedBannerEl.classList.remove('hidden');
+    if (this.bustedTimeout !== null) window.clearTimeout(this.bustedTimeout);
+    this.bustedTimeout = window.setTimeout(() => {
+      this.bustedBannerEl.classList.add('hidden');
+      this.bustedTimeout = null;
+    }, 2400);
+  }
+
   updateStatus(
     stamina: number,
     carriedWallets: number,
@@ -338,11 +362,23 @@ export class HudController {
     wantedTimer: number,
     wantedLevel: number,
     thiefHp: { hp: number; maxHp: number; knockedOut: boolean } | null,
-    bossHp: { hp: number; maxHp: number; knockedOut: boolean; bossType: BossType; level: number; rewardBase: number } | null
+    bossHp: { hp: number; maxHp: number; knockedOut: boolean; bossType: BossType; level: number; rewardBase: number } | null,
+    taxiDest?: string | null,
+    isDrivingCar = false
   ): void {
     this.staminaFillEl.style.width = `${Math.max(0, Math.min(100, stamina))}%`;
 
-    if (carryingKitten) {
+    if (taxiDest) {
+      this.carryBannerEl.classList.remove('hidden');
+      this.carryIconEl.textContent = '🚕';
+      this.carryTitleEl.textContent = `ส่งผู้โดยสารไป ${taxiDest}`;
+      this.carrySubEl.textContent = 'ขับตามจุดสีเหลืองบนแผนที่ให้ทันเวลา (+130 ⭐)';
+    } else if (isDrivingCar) {
+      this.carryBannerEl.classList.remove('hidden');
+      this.carryIconEl.textContent = '🚗';
+      this.carryTitleEl.textContent = 'กำลังขับรถซิ่งสไตล์ GTA!';
+      this.carrySubEl.textContent = 'WASD ขับ • Shift ไนโตร • Space แตร • Y แท็กซี่ • E ลงรถ';
+    } else if (carryingKitten) {
       this.carryBannerEl.classList.remove('hidden');
       this.carryIconEl.textContent = '🐱';
       this.carryTitleEl.textContent = 'อุ้มลูกแมวอยู่บนหัว!';
@@ -368,8 +404,10 @@ export class HudController {
 
     if (wantedTimer > 0) {
       this.wantedBannerEl.classList.remove('hidden');
-      const stars = '★'.repeat(Math.max(1, wantedLevel));
-      this.wantedSubEl.textContent = `ระดับ ${stars} — วิ่งหนีให้พ้น! (${Math.ceil(wantedTimer)} วิ)`;
+      const lv = Math.max(1, Math.min(5, wantedLevel));
+      this.gtaStarsEl.textContent = '★'.repeat(lv) + '☆'.repeat(5 - lv);
+      const policeCarHint = lv >= 3 ? '🚔 รถตำรวจไซเรนออกไล่ล่า!' : 'วิ่งหนีหรือเข้าอู่ Pay \'n\' Spray';
+      this.wantedSubEl.textContent = `${policeCarHint} (${Math.ceil(wantedTimer)} วิ)`;
     } else {
       this.wantedBannerEl.classList.add('hidden');
     }

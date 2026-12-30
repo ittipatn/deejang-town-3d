@@ -45,7 +45,7 @@ export class NpcManager {
   patrolYaw = 0;
 
   wantedTimer = 0;
-  wantedLevel = 0; // 0..3 stars!
+  wantedLevel = 0; // 0..5 GTA stars!
   wantedForTheft = false;
   mischiefCount = 0;
   private mischiefDecay = 0;
@@ -106,8 +106,8 @@ export class NpcManager {
     forTheft = false,
     shout = 'หยุดเดี๋ยวนี้! ห้ามทำลายข้าวของเมือง!'
   ): void {
-    this.wantedLevel = Math.min(3, Math.max(1, this.wantedLevel + starsAdd));
-    this.wantedTimer = Math.max(this.wantedTimer, 13 + this.wantedLevel * 3);
+    this.wantedLevel = Math.min(5, Math.max(1, this.wantedLevel + starsAdd));
+    this.wantedTimer = Math.max(this.wantedTimer, 14 + this.wantedLevel * 4);
     if (forTheft) this.wantedForTheft = true;
 
     if (this.patrolPos.distanceTo(playerPos) > 28) {
@@ -411,7 +411,16 @@ export class NpcManager {
         this.onPoliceCaughtPlayer?.(playerPos.clone(), wasTheft);
       } else if (dist > 0.2) {
         toPlayer.normalize();
-        const chaseSpeed = this.wantedLevel >= 3 ? 12.6 : this.wantedLevel === 2 ? 11.0 : 9.4;
+        const chaseSpeed =
+          this.wantedLevel >= 5
+            ? 14.2
+            : this.wantedLevel === 4
+              ? 13.4
+              : this.wantedLevel === 3
+                ? 12.4
+                : this.wantedLevel === 2
+                  ? 11.0
+                  : 9.4;
         const nx = this.patrolPos.x + toPlayer.x * chaseSpeed * dt;
         const nz = this.patrolPos.z + toPlayer.z * chaseSpeed * dt;
         if (!collidesWithBoxes(nx, this.patrolPos.z, 0.55, colliders)) this.patrolPos.x = nx;

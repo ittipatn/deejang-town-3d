@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { toonMat } from './ToonMaterials';
 
-interface CartoonCar {
+export interface CartoonCar {
   mesh: THREE.Group;
   lane: 'outer' | 'inner';
-  progress: number; // 0..1 around square perimeter
+  progress: number;
   speed: number;
   currentSpeed: number;
   position: THREE.Vector3;
   yaw: number;
+  bodyColor: number;
+  hijackedRespawnTimer: number;
 }
 
 export class TrafficManager {
@@ -21,7 +23,8 @@ export class TrafficManager {
 
     // 4 cars clockwise on outer lane, 3 cars counter-clockwise on inner lane
     for (let i = 0; i < 4; i++) {
-      const mesh = createCartoonCar(carColors[i % carColors.length]);
+      const col = carColors[i % carColors.length];
+      const mesh = createCartoonCar(col);
       scene.add(mesh);
       this.cars.push({
         mesh,
@@ -31,11 +34,14 @@ export class TrafficManager {
         currentSpeed: 0.036,
         position: new THREE.Vector3(),
         yaw: 0,
+        bodyColor: col,
+        hijackedRespawnTimer: 0,
       });
     }
 
     for (let i = 0; i < 3; i++) {
-      const mesh = createCartoonCar(carColors[(i + 3) % carColors.length]);
+      const col = carColors[(i + 3) % carColors.length];
+      const mesh = createCartoonCar(col);
       scene.add(mesh);
       this.cars.push({
         mesh,
@@ -45,6 +51,8 @@ export class TrafficManager {
         currentSpeed: 0.04,
         position: new THREE.Vector3(),
         yaw: 0,
+        bodyColor: col,
+        hijackedRespawnTimer: 0,
       });
     }
 
@@ -114,6 +122,12 @@ export class TrafficManager {
   update(dt: number, allStoppedBySign: boolean, _playerPos: THREE.Vector3 | null, timeScale = 1): void {
     const scaledDt = dt * timeScale;
     for (const car of this.cars) {
+      if (car.hijackedRespawnTimer > 0) {
+        car.hijackedRespawnTimer = Math.max(0, car.hijackedRespawnTimer - dt);
+        car.mesh.visible = car.hijackedRespawnTimer === 0;
+        if (car.hijackedRespawnTimer > 0) continue;
+      }
+
       const half = car.lane === 'outer' ? this.outerHalf : this.innerHalf;
       const cw = car.lane === 'outer';
 
@@ -135,7 +149,7 @@ export class TrafficManager {
 
   checkCarBump(pos: THREE.Vector3, radius = 1.25): THREE.Vector3 | null {
     for (const car of this.cars) {
-      if (car.currentSpeed < 0.01) continue;
+      if (car.hijackedRespawnTimer > 0 || car.currentSpeed < 0.01) continue;
       const dx = pos.x - car.position.x;
       const dz = pos.z - car.position.z;
       const dist = Math.hypot(dx, dz);
@@ -148,8 +162,29 @@ export class TrafficManager {
     return null;
   }
 
+  findCarjackTarget(playerPos: THREE.Vector3, maxDist = 4.2): CartoonCar | null {
+    let best: CartoonCar | null = null;
+    let bestDist = maxDist;
+    for (const car of this.cars) {
+      if (car.hijackedRespawnTimer > 0) continue;
+      const d = Math.hypot(car.position.x - playerPos.x, car.position.z - playerPos.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = car;
+      }
+    }
+    return best;
+  }
+
+  hijackCar(car: CartoonCar): { pos: THREE.Vector3; yaw: number; color: number } {
+    car.hijackedRespawnTimer = 22;
+    car.mesh.visible = false;
+    return { pos: car.position.clone(), yaw: car.yaw, color: car.bodyColor };
+  }
+
   checkCarPunched(hitOrigin: THREE.Vector3, radius: number): THREE.Vector3 | null {
     for (const car of this.cars) {
+      if (car.hijackedRespawnTimer > 0) continue;
       const dist = Math.hypot(car.position.x - hitOrigin.x, car.position.z - hitOrigin.z);
       if (dist < radius + 2.0) {
         // Comical car bounce when punched!
@@ -161,7 +196,7 @@ export class TrafficManager {
   }
 }
 
-function createCartoonCar(bodyColor: number): THREE.Group {
+export function createCartoonCar(bodyColor: number, isPolice = false): THREE.Group {
   const g = new THREE.Group();
   const bodyMat = toonMat(bodyColor);
   const cabinMat = toonMat(0xe0f2fe);
@@ -212,6 +247,25 @@ function createCartoonCar(bodyColor: number): THREE.Group {
       r.position.set(wx, 0.38, wz);
       g.add(w, r);
     }
+  }
+
+  if (isPolice) {
+    // Flashing Red & Blue Police Lightbar on Roof!
+    const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.14, 0.32), toonMat(0x1e293b));
+    barBase.position.set(0, 1.88, -0.15);
+    const redLight = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.22, 0.28),
+      toonMat(0xef4444, { emissive: 0xef4444, emissiveIntensity: 0.9 })
+    );
+    redLight.position.set(-0.28, 1.98, -0.15);
+    redLight.name = 'siren_red';
+    const blueLight = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.22, 0.28),
+      toonMat(0x3b82f6, { emissive: 0x3b82f6, emissiveIntensity: 0.9 })
+    );
+    blueLight.position.set(0.28, 1.98, -0.15);
+    blueLight.name = 'siren_blue';
+    g.add(barBase, redLight, blueLight);
   }
 
   return g;

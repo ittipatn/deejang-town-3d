@@ -549,7 +549,8 @@ export class PlayerController {
     audio: AudioManager,
     particles: ParticleSystem,
     escortSpeedCap?: number,
-    petCombatTarget?: THREE.Vector3 | null
+    petCombatTarget?: THREE.Vector3 | null,
+    isDrivingCar = false
   ): void {
     // 10-Second KO Recovery Countdown!
     if (this.koTimer > 0) {
@@ -637,6 +638,12 @@ export class PlayerController {
     } else if (this.cheerTimer > 0) {
       this.cheerTimer -= dt;
       if (this.cheerTimer <= 0 && !this.activeForm) this.rig.setMood('happy');
+    }
+
+    // When driving a GTA vehicle, VehicleManager controls position/velocity directly!
+    if (isDrivingCar) {
+      this.updateCompanionPets(dt, save, particles, petCombatTarget ?? null);
+      return;
     }
 
     const powerSkill = save.getSkillLevel('power');

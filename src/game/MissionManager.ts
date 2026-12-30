@@ -141,6 +141,7 @@ export interface MissionCallbacks {
   onOpenGacha: () => void;
   onCombatJuice: (shakeIntensity: number, hitStopSec: number) => void;
   onQuestEvent: (type: ActiveQuest['type'], amount?: number, absoluteValue?: number) => void;
+  onBossDefeatedDrop?: (pos: THREE.Vector3, level: number) => void;
   isNightTime: () => boolean;
   // Multiplayer Co-op Boss hooks
   requestSpawnRoomBoss?: (level: number) => boolean;
@@ -794,6 +795,7 @@ export class MissionManager {
       'good'
     );
     this.cb.onQuestEvent('defeat_boss', 1);
+    this.cb.onBossDefeatedDrop?.(pos, info.level);
     this.clearActiveBossMeshes();
     this.cb.onScoreChanged();
   }
@@ -1110,6 +1112,7 @@ export class MissionManager {
         'good'
       );
       this.cb.onQuestEvent('defeat_boss', 1);
+      this.cb.onBossDefeatedDrop?.(this.boss.position.clone(), this.boss.level);
       this.clearActiveBossMeshes();
       this.cb.onScoreChanged();
       return;
@@ -1331,6 +1334,37 @@ export class MissionManager {
     this.carriedTrash += 1;
     this.audio.playPickup();
     this.cb.onToast('🗑️ เก็บขยะแล้ว! นำไปทิ้งถังขยะสีเขียวใกล้ๆ (+30 ⭐)', 'normal');
+  }
+
+  rewardExternalGoodDeed(basePoints: number, player: PlayerController, feverGain: number): number {
+    return this.rewardGoodDeed(basePoints, player, feverGain);
+  }
+
+  slipThiefNear(pos: THREE.Vector3, radius: number): boolean {
+    if (this.thief && !this.thief.knockedOut && this.thief.stunTimer <= 0) {
+      if (this.thief.position.distanceTo(pos) < radius + 1.0) {
+        this.thief.stunTimer = 2.5;
+        this.thief.velY = 7.2;
+        this.npcs.addSpeech('thief_speech', this.thief.position, 'เหวอ! ลื่นเปลือกกล้วย!!', 'good', 2.4);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  damageEnemyByGadget(hitPos: THREE.Vector3, damage: number, player: PlayerController): boolean {
+    return this.handlePlayerPunch(
+      {
+        hitOrigin: hitPos,
+        radius: 1.5,
+        damage,
+        isHeroGlove: false,
+        comboStep: 1,
+        isDash: false,
+        activeForm: player.activeForm,
+      },
+      player
+    );
   }
 
   getNearestEnemyForPets(playerPos: THREE.Vector3): THREE.Vector3 | null {
@@ -2195,6 +2229,7 @@ export class MissionManager {
       { x: this.world.shopZone.x, z: this.world.shopZone.z, color: '#ec4899', radius: 5.5 },
       { x: this.world.gachaZone.x, z: this.world.gachaZone.z, color: '#facc15', radius: 4.5 },
       { x: this.world.blackMarketZone.x, z: this.world.blackMarketZone.z, color: '#9333ea', radius: 5.0 },
+      { x: this.world.payNSprayZone.x, z: this.world.payNSprayZone.z, color: '#22c55e', radius: 5.0 },
     ];
     for (const w of this.wallets) {
       blips.push({ x: w.position.x, z: w.position.z, color: '#eab308', radius: 4, pulse: true });
@@ -2241,6 +2276,12 @@ export class MissionManager {
         position: this.world.blackMarketZone.clone().add(new THREE.Vector3(-2.6, 3.5, 0)),
         text: '🕶️ ตลาดมืดหลังร้าน',
         className: 'mission-boss',
+      },
+      {
+        id: 'lbl_paynspray',
+        position: this.world.payNSprayZone.clone().add(new THREE.Vector3(0, 3.8, 0)),
+        text: "🎨 อู่ Pay 'n' Spray (ล้างดาว)",
+        className: 'mission-trash',
       },
     ];
     for (const w of this.wallets) {

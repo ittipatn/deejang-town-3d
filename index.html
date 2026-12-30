@@ -78,8 +78,8 @@
           <div id="wanted-banner" class="wanted-banner hidden">
             <span>🚨</span>
             <div>
-              <div class="wanted-title">ตำรวจกำลังไล่ตักเตือน!</div>
-              <div id="wanted-sub">วิ่งหนีให้พ้น หรือเตรียมเสียค่าปรับ</div>
+              <div class="wanted-title">ติดดาวตำรวจ! <span id="gta-stars" class="gta-stars">★☆☆☆☆</span></div>
+              <div id="wanted-sub">วิ่งหนีให้พ้น หรือขับเข้าอู่ Pay 'n' Spray ล้างดาว!</div>
             </div>
           </div>
 
@@ -194,14 +194,14 @@
             <span id="secondary-text">แอบฮุบเงิน (-60 ⭐)</span>
           </div>
           <div class="controls-strip">
-            <span><b>WASD</b> เดิน</span>
-            <span><b>คลิกซ้าย/F</b> ต่อยคอมโบ</span>
-            <span><b>C</b> พุ่งสกัด</span>
-            <span><b>E</b> โต้ตอบ</span>
-            <span><b>1-5 / V</b> แปลงร่าง</span>
-            <span><b>T</b> สเก็ต</span>
-            <span><b>Z</b> ทักทาย</span>
-            <span><b>X</b> ควัน</span>
+            <span><b>WASD</b> เดิน/ขับรถ</span>
+            <span><b>คลิก/F</b> ต่อย</span>
+            <span><b>E</b> โต้ตอบ/ชิงรถ</span>
+            <span><b>J</b> รถฮีโร่</span>
+            <span><b>Y</b> แท็กซี่</span>
+            <span><b>U</b> ปืนน้ำ</span>
+            <span><b>I</b> กล้วย</span>
+            <span><b>1-5/V</b> แปลงร่าง</span>
           </div>
         </div>
 
@@ -218,6 +218,12 @@
             <button id="touch-skate" class="t-btn t-skate">🛹</button>
           </div>
         </div>
+      </div>
+
+      <!-- GTA-Style BUSTED! Flash Banner -->
+      <div id="busted-banner" class="busted-banner hidden">
+        <div class="busted-title">BUSTED!</div>
+        <div id="busted-sub" class="busted-sub">🚔 โดนคุณตำรวจรวบ! หัวใจลด -2 ❤️</div>
       </div>
 
       <!-- 10-Second KO Recovery Countdown Overlay -->
@@ -296,7 +302,7 @@
         <div class="modal-card help-card">
           <div class="modal-header">
             <div>
-              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.1.0</span></h2>
+              <h2>📖 คู่มือพลเมืองดีจังทาวน์ <span class="version-badge">v1.2.0</span></h2>
               <p>สำรวจเมือง 3D Open World ทำความดีเก็บแต้ม หรือจะลองป่วนดูก็ได้!</p>
             </div>
             <button id="btn-close-help" class="close-btn">✕</button>
@@ -305,7 +311,9 @@
             <div class="help-section">
               <h3>🌟 มินิเกมทำความดี & อีเวนต์พิเศษ (แต้มบวก +)</h3>
               <ul>
-                <li><b>🎩 อีเวนต์บอสจอมโจร (+400 ⭐):</b> บอสชุดสูทพร้อมท่ากระโดดทุบพื้น! หลบวงเตือนสีแดงแล้วต่อยคอมโบ 3 จังหวะ (หมัด 3 เสยปลิว!) หรือกด <b>C</b> พุ่งสกัด พอสลบกด <b>E</b> จับกุม</li>
+                <li><b>👹 ปราบมอนสเตอร์ป่า (+95–165 ⭐ & ลุ้นกล่องแรร์!):</b> สไลม์ยักษ์ ก็อบลิน และโกเล็มหินกระจายอยู่ 4 โซนรอบนอก ปราบนับเป็นทำความดี + ลุ้นดรอปกล่องสมบัติปลดล็อกหมวก/สัตว์เลี้ยง/เพชรความดี (บอสก็ดรอปเช่นกัน!)</li>
+                <li><b>🚗 ลูกเล่นสไตล์ GTA Chibi:</b> กด <b>E</b> ใกล้รถบนถนนเพื่อชิงขับซิ่ง (ติดดาวตำรวจ 5 ดาว ★1–★5 รถตำรวจเปิดไซเรนไล่ล่า!), ขับเข้า <b>🎨 อู่ Pay 'n' Spray</b> พ่นสีล้างดาว, กด <b>J</b> เรียกรถฮีโร่, กด <b>Y</b> รับจ๊อบแท็กซี่ (+130 ⭐), กด <b>U</b> ปืนฉีดน้ำ, กด <b>I</b> วางเปลือกกล้วยลื่นรถตำรวจ!</li>
+                <li><b>🎩 อีเวนต์บอส 4 ชนิด (+400 ⭐):</b> ช่วยเพื่อนออนไลน์ปราบบอสจอมโจร งูยักษ์ แมงมุม และหมีพายุหมุน!</li>
                 <li><b>🔥 คอมโบความดี (สูงสุด x3.0):</b> ทำความดีต่อเนื่องไม่ขาดช่วง แต้มคูณสูงสุด 3 เท่า! (ตอนกลางคืนได้โบนัสเพิ่มอีก +20% 🌙)</li>
                 <li><b>🐱 ช่วยลูกแมวหลงทาง (+110 ⭐):</b> กระโดดไปอุ้มลูกแมวที่ติดบนที่สูงแล้วพากลับไปส่งเจ้าของ</li>
                 <li><b>💰 เก็บเงินคืนตำรวจ (+80 ⭐):</b> เก็บกระเป๋าเงินส่งป้อมตำรวจ (หรือกด <b>Q</b> แอบฮุบเอง -60 ⭐)</li>
@@ -336,7 +344,7 @@
       <!-- Title / Start Overlay -->
       <div id="start-screen" class="start-screen">
         <div class="start-card">
-          <div class="start-badge">3D SD OPEN WORLD • v1.1.0</div>
+          <div class="start-badge">3D SD OPEN WORLD • v1.2.0</div>
           <h1 class="start-title">ดีจังทาวน์ <span>DeeJang Town</span></h1>
           <p class="start-subtitle">
             ออกผจญภัยในเมืองการ์ตูน 3 มิติสุดน่ารัก!<br />
@@ -363,7 +371,7 @@
         </div>
       </div>
       <!-- Subtle Always-Visible Game Version Tag -->
-      <div class="game-version-tag">v1.1.0</div>
+      <div class="game-version-tag">v1.2.0</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

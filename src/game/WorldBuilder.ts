@@ -10,6 +10,7 @@ export interface WorldData {
   shopZone: THREE.Vector3;
   gachaZone: THREE.Vector3;
   blackMarketZone: THREE.Vector3;
+  payNSprayZone: THREE.Vector3;
   crosswalks: CrosswalkZone[];
   trashBins: TrashBin[];
   mischiefProps: MischiefProp[];
@@ -316,6 +317,16 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
   const bmRing = createZoneRing(0x9333ea, 2.3);
   bmRing.position.set(blackMarketZone.x, 0.18, blackMarketZone.z);
   scene.add(bmRing);
+
+  // 🎨 GTA Pay 'n' Spray Paint Garage (Repaint Car & Clear ALL Wanted Stars!)
+  const garage = createPayNSprayGarage();
+  garage.position.set(-48, 0, 26);
+  garage.rotation.y = Math.PI / 2;
+  scene.add(garage);
+  const payNSprayZone = new THREE.Vector3(-42, 0, 26);
+  const pnsRing = createZoneRing(0x22c55e, 3.4);
+  pnsRing.position.set(payNSprayZone.x, 0.19, payNSprayZone.z);
+  scene.add(pnsRing);
 
   // Corner colorful houses in outer quadrants
   const cornerHouses: [number, number, number, number, number][] = [
@@ -647,6 +658,7 @@ export function buildTownWorld(scene: THREE.Scene): WorldData {
     shopZone,
     gachaZone,
     blackMarketZone,
+    payNSprayZone,
     crosswalks,
     trashBins,
     mischiefProps,
@@ -1507,5 +1519,28 @@ function createVendingMachine(color: number): THREE.Group {
   const slot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.35, 0.12), toonMat(0x1e293b));
   slot.position.set(0, 0.55, 0.54);
   g.add(body, glass, slot);
+  return g;
+}
+
+function createPayNSprayGarage(): THREE.Group {
+  const g = new THREE.Group();
+  const wallMat = toonMat(0xfef3c7);
+  const roofMat = toonMat(0x16a34a);
+  const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 5.2, 8.5), wallMat);
+  sideL.position.set(-3.6, 2.6, 0);
+  sideL.castShadow = true;
+  const sideR = sideL.clone();
+  sideR.position.x = 3.6;
+  const back = new THREE.Mesh(new THREE.BoxGeometry(8.1, 5.2, 0.9), wallMat);
+  back.position.set(0, 2.6, -3.8);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.9, 9.2), roofMat);
+  roof.position.y = 5.5;
+  roof.castShadow = true;
+
+  const signTex = createSignTexture("🎨 อู่ PAY 'N' SPRAY", 'พ่นสีรถ & ล้างดาวตำรวจ (50 ⭐)', '#15803d', '#fde047');
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 2.2), new THREE.MeshBasicMaterial({ map: signTex }));
+  sign.position.set(0, 4.4, 4.55);
+
+  g.add(sideL, sideR, back, roof, sign);
   return g;
 }

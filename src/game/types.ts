@@ -7,9 +7,11 @@ export type ShopItemId =
   | 'stop_sign'
   | 'good_radar'
   | 'cash_magnet'
-  | 'hero_cape';
+  | 'hero_cape'
+  | 'hero_car'
+  | 'water_blaster';
 
-export type BlackMarketItemId = 'smoke_bomb' | 'sneaky_boots' | 'shadow_form';
+export type BlackMarketItemId = 'smoke_bomb' | 'sneaky_boots' | 'shadow_form' | 'banana_trap';
 
 export type HeroFormId = 'hulk' | 'quicksilver' | 'gravity' | 'ninja' | 'shadow';
 

@@ -1,0 +1,529 @@
+import * as THREE from 'three';
+import { toonMat } from './ToonMaterials';
+import { BoxCollider, HatId, MinimapBlip, PetId, PowerUpType, WorldLabel } from './types';
+import { collidesWithBoxes, lerpAngle, PlayerController, PunchHitPayload } from './PlayerController';
+import { SaveManager } from './SaveManager';
+import { AudioManager } from './AudioManager';
+import { ParticleSystem } from './ParticleSystem';
+import { GACHA_POOL } from './ShopSystem';
+
+export type MonsterType = 'slime' | 'goblin' | 'golem';
+
+interface WildMonster {
+  id: string;
+  type: MonsterType;
+  mesh: THREE.Group;
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+  velY: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  rewardBase: number;
+  hitCooldown: number;
+  attackCooldown: number;
+  stunTimer: number;
+  homePos: THREE.Vector3;
+  wanderTarget: THREE.Vector3;
+  phase: number;
+}
+
+interface RareLootChest {
+  id: string;
+  mesh: THREE.Group;
+  position: THREE.Vector3;
+  fromBoss: boolean;
+  life: number;
+}
+
+export interface MonsterCallbacks {
+  onMonsterDefeated: (reward: number, name: string, pos: THREE.Vector3) => void;
+  onLootClaimed: (msg: string, powerUp?: PowerUpType, unlockedGacha?: boolean) => void;
+  onCombatJuice: (shake: number, hitStop: number) => void;
+}
+
+const MONSTER_META: Record<MonsterType, { icon: string; name: string; baseHp: number; reward: number; speed: number }> = {
+  slime: { icon: '🟢', name: 'สไลม์ยักษ์', baseHp: 7, reward: 95, speed: 3.6 },
+  goblin: { icon: '👺', name: 'ก็อบลินป่า', baseHp: 9, reward: 125, speed: 5.2 },
+  golem: { icon: '🗿', name: 'โกเล็มหินคลั่ง', baseHp: 14, reward: 165, speed: 3.4 },
+};
+
+const MONSTER_SPAWN_ZONES: { pos: THREE.Vector3; type: MonsterType }[] = [
+  { pos: new THREE.Vector3(-24, 0, 82), type: 'slime' },
+  { pos: new THREE.Vector3(24, 0, 84), type: 'slime' },
+  { pos: new THREE.Vector3(-82, 0, -16), type: 'goblin' },
+  { pos: new THREE.Vector3(-80, 0, 18), type: 'goblin' },
+  { pos: new THREE.Vector3(84, 0, -18), type: 'golem' },
+  { pos: new THREE.Vector3(18, 0, -84), type: 'golem' },
+];
+
+export class MonsterManager {
+  private scene: THREE.Scene;
+  private save: SaveManager;
+  private audio: AudioManager;
+  private particles: ParticleSystem;
+  private cb: MonsterCallbacks;
+
+  monsters: WildMonster[] = [];
+  lootChests: RareLootChest[] = [];
+  private respawnTimer = 4;
+  private seq = 1;
+
+  constructor(
+    scene: THREE.Scene,
+    save: SaveManager,
+    audio: AudioManager,
+    particles: ParticleSystem,
+    cb: MonsterCallbacks
+  ) {
+    this.scene = scene;
+    this.save = save;
+    this.audio = audio;
+    this.particles = particles;
+    this.cb = cb;
+
+    for (const z of MONSTER_SPAWN_ZONES) {
+      this.spawnMonster(z.type, z.pos);
+    }
+  }
+
+  private createMonsterMesh(type: MonsterType): THREE.Group {
+    const g = new THREE.Group();
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.85, 16),
+      new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.25, depthWrite: false })
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.04;
+    g.add(shadow);
+
+    const body = new THREE.Group();
+    body.name = 'm_body';
+    g.add(body);
+
+    if (type === 'slime') {
+      const jelly = new THREE.Mesh(
+        new THREE.SphereGeometry(0.92, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.68),
+        toonMat(0x22d3ee, { emissive: 0x06b6d4, emissiveIntensity: 0.22, transparent: true, opacity: 0.88 })
+      );
+      jelly.position.y = 0.55;
+      jelly.castShadow = true;
+      body.add(jelly);
+      for (const sx of [-0.3, 0.3]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), toonMat(0x0f172a));
+        eye.position.set(sx, 0.85, 0.78);
+        const glint = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), toonMat(0xffffff));
+        glint.position.set(sx - 0.04, 0.9, 0.9);
+        body.add(eye, glint);
+      }
+    } else if (type === 'goblin') {
+      const green = toonMat(0x4ade80);
+      const cloth = toonMat(0x92400e);
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.72, 12), cloth);
+      torso.position.y = 0.78;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.5, 14, 12), green);
+      head.position.y = 1.52;
+      head.castShadow = true;
+      body.add(torso, head);
+      for (const sx of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.55, 5), green);
+        ear.position.set(sx * 0.6, 1.55, 0);
+        ear.rotation.z = sx * -1.2;
+        const eye = new THREE.Mesh(
+          new THREE.SphereGeometry(0.1, 8, 8),
+          toonMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.6 })
+        );
+        eye.position.set(sx * 0.2, 1.56, 0.44);
+        body.add(ear, eye);
+      }
+      const club = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.07, 0.95, 8), toonMat(0x78350f));
+      club.position.set(0.55, 1.0, 0.3);
+      club.rotation.x = 0.6;
+      body.add(club);
+    } else {
+      // Rock Golem!
+      const stone = toonMat(0x64748b);
+      const darkStone = toonMat(0x475569);
+      const glow = toonMat(0xf97316, { emissive: 0xf97316, emissiveIntensity: 0.85 });
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.35, 1.05), stone);
+      torso.position.y = 1.35;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.72, 0.82), darkStone);
+      head.position.y = 2.35;
+      head.castShadow = true;
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.25, 0.5), darkStone);
+      armL.position.set(-1.02, 1.25, 0.1);
+      armL.castShadow = true;
+      const armR = armL.clone();
+      armR.position.x = 1.02;
+      const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.1), glow);
+      eyeL.position.set(-0.2, 2.38, 0.42);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.2;
+      body.add(torso, head, armL, armR, eyeL, eyeR);
+    }
+
+    return g;
+  }
+
+  private spawnMonster(type: MonsterType, spot: THREE.Vector3): void {
+    const meta = MONSTER_META[type];
+    const tier = this.save.getDifficultyTier();
+    const maxHp = meta.baseHp + (tier - 1) * 2;
+    const rewardBase = meta.reward + (tier - 1) * 20;
+    const mesh = this.createMonsterMesh(type);
+    mesh.position.copy(spot);
+    this.scene.add(mesh);
+
+    this.monsters.push({
+      id: `mon_${this.seq++}`,
+      type,
+      mesh,
+      position: spot.clone(),
+      velocity: new THREE.Vector3(),
+      velY: 0,
+      yaw: Math.random() * Math.PI * 2,
+      hp: maxHp,
+      maxHp,
+      rewardBase,
+      hitCooldown: 0,
+      attackCooldown: 1.5,
+      stunTimer: 0,
+      homePos: spot.clone(),
+      wanderTarget: spot.clone(),
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  spawnRareLootDrop(pos: THREE.Vector3, fromBoss: boolean): void {
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.72, 0.75),
+      toonMat(fromBoss ? 0xa855f7 : 0xf59e0b, {
+        emissive: fromBoss ? 0x7e22ce : 0xd97706,
+        emissiveIntensity: 0.55,
+      })
+    );
+    box.position.y = 0.65;
+    box.castShadow = true;
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.18, 0.8),
+      toonMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.6 })
+    );
+    band.position.y = 0.72;
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.55, 10, 10, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: fromBoss ? 0xc084fc : 0xfacc15,
+        transparent: true,
+        opacity: 0.3,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    beam.position.y = 5.1;
+    g.add(box, band, beam);
+    g.position.set(pos.x, 0, pos.z);
+    this.scene.add(g);
+
+    this.lootChests.push({
+      id: `loot_${this.seq++}`,
+      mesh: g,
+      position: new THREE.Vector3(pos.x, 0, pos.z),
+      fromBoss,
+      life: 45,
+    });
+  }
+
+  getNearestMonsterForPets(playerPos: THREE.Vector3): THREE.Vector3 | null {
+    let best: THREE.Vector3 | null = null;
+    let bestD = 15.5;
+    for (const m of this.monsters) {
+      const d = playerPos.distanceTo(m.position);
+      if (d < bestD) {
+        bestD = d;
+        best = m.position;
+      }
+    }
+    return best;
+  }
+
+  damageMonsterAt(
+    hitOrigin: THREE.Vector3,
+    radius: number,
+    damage: number,
+    fromPos: THREE.Vector3,
+    comboStep = 1,
+    tagPrefix = 'POW!'
+  ): boolean {
+    let hitAny = false;
+    for (let i = this.monsters.length - 1; i >= 0; i--) {
+      const m = this.monsters[i];
+      if (m.hitCooldown > 0) continue;
+      const d = Math.hypot(m.position.x - hitOrigin.x, m.position.z - hitOrigin.z);
+      if (d > radius + 1.0) continue;
+
+      hitAny = true;
+      m.hitCooldown = 0.22;
+      m.hp = Math.max(0, m.hp - damage);
+      m.stunTimer = comboStep === 3 ? 0.65 : 0.35;
+
+      const push = m.position.clone().sub(fromPos).setY(0);
+      if (push.lengthSq() < 0.01) push.set(1, 0, 0);
+      push.normalize().multiplyScalar(comboStep === 3 ? 13 : 8);
+      m.velocity.copy(push);
+      if (comboStep === 3) m.velY = 9.0;
+
+      this.particles.spawnHitBurst(m.position.clone().add(new THREE.Vector3(0, 1.2, 0)), comboStep === 3);
+      this.particles.spawnFloatingText(m.position, `${tagPrefix} -${damage}`, 'pow');
+      this.audio.playPunchHit(comboStep === 3, comboStep);
+      this.cb.onCombatJuice(comboStep === 3 ? 0.4 : 0.18, comboStep === 3 ? 0.035 : 0.015);
+
+      if (m.hp <= 0) {
+        this.defeatMonster(i);
+      }
+    }
+    return hitAny;
+  }
+
+  handlePlayerPunch(payload: PunchHitPayload, playerPos: THREE.Vector3): boolean {
+    const prefix = payload.comboStep === 3 ? 'UPPERCUT!' : payload.activeForm === 'hulk' ? 'SMASH!' : 'POW!';
+    return this.damageMonsterAt(
+      payload.hitOrigin,
+      payload.radius,
+      payload.damage,
+      playerPos,
+      payload.comboStep,
+      prefix
+    );
+  }
+
+  slipMonsterNear(pos: THREE.Vector3, radius: number): boolean {
+    for (const m of this.monsters) {
+      if (m.stunTimer <= 0 && m.position.distanceTo(pos) < radius + 1.0) {
+        m.stunTimer = 2.4;
+        m.velY = 6.5;
+        this.particles.spawnFloatingText(m.position, '🍌 ลื่นเปลือกกล้วย!', 'pow');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private defeatMonster(index: number): void {
+    const m = this.monsters[index];
+    const meta = MONSTER_META[m.type];
+    this.scene.remove(m.mesh);
+    this.monsters.splice(index, 1);
+
+    this.particles.spawnCelebration(m.position);
+    this.audio.playGoodDeed(2);
+
+    // Rare Drop Roll (~24% chance to drop a sparkling Rare Loot Chest!)
+    const dropChance = m.type === 'golem' ? 0.3 : 0.22;
+    if (Math.random() < dropChance) {
+      this.spawnRareLootDrop(m.position, false);
+      this.particles.spawnFloatingText(m.position, '🎁 ดรอปกล่องสมบัติหายาก!', 'pow');
+    }
+
+    this.cb.onMonsterDefeated(m.rewardBase, `${meta.icon} ${meta.name}`, m.position.clone());
+  }
+
+  private openLootChest(chest: RareLootChest, player: PlayerController): void {
+    this.particles.spawnCelebration(chest.position);
+    this.audio.playGoodDeed(5);
+
+    const roll = Math.random();
+    const gachaChance = chest.fromBoss ? 0.38 : 0.18;
+
+    if (roll < gachaChance) {
+      // Unlock an unowned Gacha Hat or Pet for FREE!
+      const unowned = GACHA_POOL.filter((item) =>
+        item.kind === 'hat'
+          ? !this.save.data.unlockedHats.includes(item.id as HatId)
+          : !this.save.data.unlockedPets.includes(item.id as PetId)
+      );
+      if (unowned.length > 0) {
+        const pick = unowned[Math.floor(Math.random() * unowned.length)];
+        if (pick.kind === 'hat') {
+          this.save.unlockHat(pick.id as HatId);
+          this.save.setEquippedHat(pick.id as HatId);
+        } else {
+          this.save.unlockPet(pick.id as PetId);
+        }
+        player.syncEquipment(this.save);
+        this.particles.spawnFloatingText(chest.position, `🎁 ปลดล็อก ${pick.icon} ${pick.name}!`, 'good');
+        this.cb.onLootClaimed(
+          `🎁 แจ็คพอตกล่องหายาก! ได้รับ ${pick.icon} ${pick.name} (${pick.rarity.toUpperCase()}) ฟรี!`,
+          undefined,
+          true
+        );
+        return;
+      }
+    }
+
+    if (roll < 0.68) {
+      // Free Temporary Super Power-Up!
+      const puList: PowerUpType[] = ['thunder', 'shield', 'speed', 'magnet', 'fever'];
+      const pu = puList[Math.floor(Math.random() * puList.length)];
+      this.cb.onLootClaimed(`🎁 กล่องสมบัติหายากดรอปบัฟพิเศษ!`, pu, false);
+    } else {
+      // Jackpot Star Gems!
+      const gems = chest.fromBoss ? 260 : 160;
+      const gained = this.save.addGoodness(gems, 1, false);
+      this.particles.spawnFloatingText(chest.position, `💎 +${gained} ⭐ แจ็คพอต!`, 'good');
+      this.cb.onLootClaimed(`💎 เปิดกล่องสมบัติหายาก! รับถุงเพชรความดี +${gained} ⭐!`, undefined, false);
+    }
+  }
+
+  update(
+    dt: number,
+    player: PlayerController,
+    colliders: BoxCollider[],
+    worldHalfSize: number,
+    isDrivingCar: boolean,
+    carSpeed: number
+  ): void {
+    const t = performance.now() * 0.004;
+
+    // Respawn wild monsters slowly so outer biomes always stay exciting
+    if (this.monsters.length < MONSTER_SPAWN_ZONES.length) {
+      this.respawnTimer -= dt;
+      if (this.respawnTimer <= 0) {
+        this.respawnTimer = 11;
+        const pick = MONSTER_SPAWN_ZONES[Math.floor(Math.random() * MONSTER_SPAWN_ZONES.length)];
+        this.spawnMonster(pick.type, pick.pos);
+      }
+    }
+
+    // Update Rare Loot Chests
+    for (let i = this.lootChests.length - 1; i >= 0; i--) {
+      const c = this.lootChests[i];
+      c.life -= dt;
+      c.mesh.children[0].rotation.y = t * 1.4;
+      c.mesh.children[1].rotation.y = t * 1.4;
+      c.mesh.children[0].position.y = 0.65 + Math.sin(t * 2.2) * 0.16;
+      c.mesh.children[1].position.y = 0.72 + Math.sin(t * 2.2) * 0.16;
+
+      if (c.life <= 0) {
+        this.scene.remove(c.mesh);
+        this.lootChests.splice(i, 1);
+        continue;
+      }
+      if (Math.hypot(player.position.x - c.position.x, player.position.z - c.position.z) < 2.2) {
+        this.scene.remove(c.mesh);
+        this.lootChests.splice(i, 1);
+        this.openLootChest(c, player);
+      }
+    }
+
+    // Update Wild Monsters
+    const limit = worldHalfSize - 3;
+    for (let i = this.monsters.length - 1; i >= 0; i--) {
+      const m = this.monsters[i];
+      const meta = MONSTER_META[m.type];
+      if (m.hitCooldown > 0) m.hitCooldown -= dt;
+      if (m.attackCooldown > 0) m.attackCooldown -= dt;
+
+      if (m.position.y > 0 || m.velY > 0) {
+        m.velY -= 24 * dt;
+        m.position.y = Math.max(0, m.position.y + m.velY * dt);
+        if (m.position.y === 0) m.velY = 0;
+      }
+
+      // Ramming a monster with your GTA car!
+      if (isDrivingCar && Math.abs(carSpeed) > 10 && m.hitCooldown <= 0) {
+        if (Math.hypot(player.position.x - m.position.x, player.position.z - m.position.z) < 2.6) {
+          this.damageMonsterAt(m.position, 2.0, 5, player.position, 3, '🚗 ชนมอนสเตอร์!');
+          continue;
+        }
+      }
+
+      if (m.stunTimer > 0) {
+        m.stunTimer -= dt;
+        const nx = m.position.x + m.velocity.x * dt;
+        const nz = m.position.z + m.velocity.z * dt;
+        if (!collidesWithBoxes(nx, m.position.z, 0.8, colliders)) m.position.x = nx;
+        if (!collidesWithBoxes(m.position.x, nz, 0.8, colliders)) m.position.z = nz;
+        m.velocity.multiplyScalar(Math.max(0, 1 - dt * 5));
+        m.position.x = Math.max(-limit, Math.min(limit, m.position.x));
+        m.position.z = Math.max(-limit, Math.min(limit, m.position.z));
+        m.mesh.position.copy(m.position);
+        continue;
+      }
+
+      const toP = player.position.clone().sub(m.position).setY(0);
+      const distP = toP.length();
+      const moveDir = new THREE.Vector3();
+
+      if (distP < 16 && !player.isKnockedOut()) {
+        moveDir.copy(toP).normalize();
+        // Monster melee bump attack if right next to player
+        if (distP < 1.9 && m.attackCooldown <= 0 && !isDrivingCar) {
+          m.attackCooldown = 2.4;
+          player.applyBossKnockback(m.position, this.particles, this.audio, `${meta.icon} โดน${meta.name}ชน!`);
+        }
+      } else {
+        const toW = m.wanderTarget.clone().sub(m.position).setY(0);
+        if (toW.length() < 1.8) {
+          m.wanderTarget.copy(m.homePos).add(new THREE.Vector3((Math.random() - 0.5) * 14, 0, (Math.random() - 0.5) * 14));
+        } else {
+          moveDir.copy(toW).normalize();
+        }
+      }
+
+      const spd = distP < 16 ? meta.speed * 1.15 : meta.speed * 0.65;
+      const nx = m.position.x + moveDir.x * spd * dt;
+      const nz = m.position.z + moveDir.z * spd * dt;
+      if (!collidesWithBoxes(nx, m.position.z, 0.8, colliders)) m.position.x = nx;
+      if (!collidesWithBoxes(m.position.x, nz, 0.8, colliders)) m.position.z = nz;
+      m.position.x = Math.max(-limit, Math.min(limit, m.position.x));
+      m.position.z = Math.max(-limit, Math.min(limit, m.position.z));
+
+      m.yaw = lerpAngle(m.yaw, Math.atan2(moveDir.x, moveDir.z), Math.min(1, dt * 8));
+      m.mesh.position.copy(m.position);
+      m.mesh.rotation.y = m.yaw;
+
+      // Cute bouncy walk animation
+      m.phase += dt * (m.type === 'slime' ? 7 : 8.5);
+      const body = m.mesh.getObjectByName('m_body');
+      if (body) {
+        body.position.y = Math.abs(Math.sin(m.phase)) * (m.type === 'slime' ? 0.45 : 0.18);
+      }
+    }
+  }
+
+  getMinimapBlips(): MinimapBlip[] {
+    const blips: MinimapBlip[] = [];
+    for (const m of this.monsters) {
+      blips.push({ x: m.position.x, z: m.position.z, color: '#f97316', radius: 4.0 });
+    }
+    for (const c of this.lootChests) {
+      blips.push({ x: c.position.x, z: c.position.z, color: '#c084fc', radius: 5.2, pulse: true });
+    }
+    return blips;
+  }
+
+  getWorldLabels(): WorldLabel[] {
+    const labels: WorldLabel[] = [];
+    for (const m of this.monsters) {
+      const meta = MONSTER_META[m.type];
+      labels.push({
+        id: m.id,
+        position: m.position.clone().add(new THREE.Vector3(0, m.type === 'golem' ? 3.2 : 2.3, 0)),
+        text: `${meta.icon} ${meta.name} (${m.hp}/${m.maxHp})`,
+        className: 'mission-kitten',
+      });
+    }
+    for (const c of this.lootChests) {
+      labels.push({
+        id: c.id,
+        position: c.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        text: c.fromBoss ? '🎁 กล่องแรร์บอส!' : '🎁 กล่องสมบัติหายาก!',
+        className: 'mission-boss',
+      });
+    }
+    return labels;
+  }
+}
