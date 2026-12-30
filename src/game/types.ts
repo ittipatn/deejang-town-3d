@@ -9,7 +9,8 @@ export type ShopItemId =
   | 'cash_magnet'
   | 'hero_cape'
   | 'hero_car'
-  | 'water_blaster';
+  | 'water_blaster'
+  | 'star_blaster';
 
 export type BlackMarketItemId = 'smoke_bomb' | 'sneaky_boots' | 'shadow_form' | 'banana_trap';
 

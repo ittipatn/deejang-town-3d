@@ -48,6 +48,10 @@ export class HudController {
   private bustedBannerEl = document.getElementById('busted-banner')!;
   private bustedSubEl = document.getElementById('busted-sub')!;
   private bustedTimeout: number | null = null;
+  private crosshairEl = document.getElementById('gun-crosshair')!;
+  private crosshairLabelEl = document.getElementById('crosshair-target-label')!;
+  private touchPunchEl = document.getElementById('touch-punch');
+  private recoilTimeout: number | null = null;
   private equippedBarEl = document.getElementById('equipped-bar')!;
   private eventBannerEl = document.getElementById('event-banner')!;
   private eventBannerIconEl = document.getElementById('event-banner-icon')!;
@@ -83,7 +87,9 @@ export class HudController {
   private speechEls = new Map<string, HTMLDivElement>();
   private lastPoints = Number.NaN;
   private formButtons = new Map<HeroFormId, HTMLButtonElement>();
-  onGadgetClick?: (action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'smoke_bomb' | 'banana_trap') => void;
+  onGadgetClick?: (
+    action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'star_blaster' | 'smoke_bomb' | 'banana_trap'
+  ) => void;
 
   initHeroForms(onSelect: (id: HeroFormId) => void, onActivate: () => void): void {
     this.formSelectorEl.innerHTML = '';
@@ -257,7 +263,8 @@ export class HudController {
     onSkateboard: boolean,
     smokeBombCooldown = 0,
     powerUpTimers?: { speed: number; thunder: number; shield: number; magnet: number },
-    heroCarRepairCooldown = 0
+    heroCarRepairCooldown = 0,
+    equippedGun: 'water' | 'star' | null = null
   ): void {
     this.equippedBarEl.innerHTML = '';
 
@@ -289,7 +296,7 @@ export class HudController {
 
     const bindChipAction = (
       chip: HTMLDivElement,
-      action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'smoke_bomb' | 'banana_trap'
+      action: 'stop_sign' | 'skateboard' | 'hero_car' | 'water_blaster' | 'star_blaster' | 'smoke_bomb' | 'banana_trap'
     ) => {
       chip.classList.add('clickable');
       chip.addEventListener('click', () => this.onGadgetClick?.(action));
@@ -320,8 +327,13 @@ export class HudController {
         }
         bindChipAction(chip, 'hero_car');
       } else if (item.id === 'water_blaster') {
-        chip.textContent = '🔫 ปืนฉีดน้ำ [U]';
+        if (equippedGun === 'water') chip.classList.add('active-gun');
+        chip.textContent = equippedGun === 'water' ? '🎯 เล็งปืนน้ำ [U]' : '🔫 ปืนฉีดน้ำ [U]';
         bindChipAction(chip, 'water_blaster');
+      } else if (item.id === 'star_blaster') {
+        if (equippedGun === 'star') chip.classList.add('active-gun');
+        chip.textContent = equippedGun === 'star' ? '🎯 เล็งสตาร์กัน [U]' : '🌟 สตาร์กัน [U]';
+        bindChipAction(chip, 'star_blaster');
       } else {
         chip.textContent = `${item.icon} ${item.name}`;
       }
@@ -370,6 +382,29 @@ export class HudController {
     } else {
       this.koOverlayEl.classList.add('hidden');
     }
+  }
+
+  updateCrosshair(active: boolean, lockedLabel: string | null): void {
+    this.crosshairEl.classList.toggle('hidden', !active);
+    this.crosshairEl.classList.toggle('locked', active && lockedLabel !== null);
+    if (active && lockedLabel) {
+      this.crosshairLabelEl.textContent = `🎯 ${lockedLabel}`;
+      this.crosshairLabelEl.classList.remove('hidden');
+    } else {
+      this.crosshairLabelEl.classList.add('hidden');
+    }
+    if (this.touchPunchEl) {
+      this.touchPunchEl.textContent = active ? '🔫' : '🥊';
+    }
+  }
+
+  triggerCrosshairRecoil(): void {
+    this.crosshairEl.classList.add('recoil');
+    if (this.recoilTimeout !== null) window.clearTimeout(this.recoilTimeout);
+    this.recoilTimeout = window.setTimeout(() => {
+      this.crosshairEl.classList.remove('recoil');
+      this.recoilTimeout = null;
+    }, 90);
   }
 
   showBustedBanner(subText: string): void {

@@ -15,7 +15,7 @@ import { MultiplayerManager } from './MultiplayerManager';
 import { PowerUpManager } from './PowerUpManager';
 import { VehicleManager } from './VehicleManager';
 import { MonsterManager } from './MonsterManager';
-import { GadgetManager } from './GadgetManager';
+import { GadgetManager, GunKind } from './GadgetManager';
 import { ParticleSystem } from './ParticleSystem';
 import {
   getBlackMarketItem,
@@ -75,6 +75,12 @@ export class GameEngine {
   private waveCooldown = 0;
   private dayCycleSec = 15;
   private isNight = false;
+
+  // Crosshair Gun Aim Mode state
+  private equippedGun: GunKind | null = null;
+  private aimRaycaster = new THREE.Raycaster();
+  private currentAimDir = new THREE.Vector3(0, 0, 1);
+  private lockedTargetLabel: string | null = null;
 
   private festivalUnlocked = false;
   private statueUnlocked = false;
@@ -291,6 +297,8 @@ export class GameEngine {
         this.powerUps.syncOnlineSnapshot(freshPowerUps);
         if (wipePlayers) {
           this.save.reset();
+          this.equippedGun = null;
+          this.player.rig.setHeldGun?.(null);
           this.player.syncEquipment(this.save);
           this.syncTownProgression(true);
         } else {
@@ -419,7 +427,8 @@ export class GameEngine {
       if (action === 'stop_sign') this.input.onUseStopSign?.();
       else if (action === 'skateboard') this.input.onToggleSkateboard?.();
       else if (action === 'hero_car') this.input.onSummonCar?.();
-      else if (action === 'water_blaster') this.input.onFireWaterBlaster?.();
+      else if (action === 'water_blaster') this.toggleGunMode('water');
+      else if (action === 'star_blaster') this.toggleGunMode('star');
       else if (action === 'smoke_bomb') this.input.onUseSmokeBomb?.();
       else if (action === 'banana_trap') this.input.onDropBanana?.();
     };
@@ -520,6 +529,121 @@ export class GameEngine {
     this.world.heroHqTower.visible = tlv >= 5;
   }
 
+  private toggleGunMode(specific?: GunKind): void {
+    this.audio.unlock();
+    const hasStar = this.save.hasItem('star_blaster');
+    const hasWater = this.save.hasItem('water_blaster');
+    if (!hasStar && !hasWater) {
+      this.hud.showToast('🔫 ยังไม่มีปืน! ซื้อ "ปืนฉีดน้ำ (480⭐)" หรือ "ปืนสตาร์บลาสเตอร์ (580⭐)" ที่ร้าน [B]', 'alert');
+      return;
+    }
+
+    if (specific) {
+      if (specific === 'star' && !hasStar) return;
+      if (specific === 'water' && !hasWater) return;
+      this.equippedGun = this.equippedGun === specific ? null : specific;
+    } else {
+      if (this.equippedGun) {
+        this.equippedGun = null;
+      } else {
+        this.equippedGun = hasStar ? 'star' : 'water';
+      }
+    }
+
+    this.player.rig.setHeldGun?.(this.equippedGun);
+    this.audio.playPickup();
+    if (this.equippedGun) {
+      const gunName = this.equippedGun === 'star' ? '🌟 ปืนสตาร์บลาสเตอร์' : '🔫 ปืนฉีดน้ำแรงดันสูง';
+      this.hud.showToast(`🎯 ถือ ${gunName} แล้ว! เล็งเป้า Crosshair กลางจอแล้วคลิกซ้าย / [F] ยิงรัวได้เลย!`, 'good');
+    } else {
+      this.hud.showToast('🥊 เก็บปืนแล้ว (กลับสู่โหมดต่อยหมัด)', 'normal');
+    }
+  }
+
+  private computeCrosshairAim(): void {
+    if (!this.equippedGun) {
+      this.lockedTargetLabel = null;
+      return;
+    }
+    const muzzle = this.player.position.clone().add(new THREE.Vector3(0, 1.35, 0));
+    const xhairNdc = new THREE.Vector2(0, 0.08); // matches CSS top: 46%, left: 50%
+
+    // 1. Magnetic Auto-Aim Assist: find closest shootable enemy inside Crosshair cone!
+    const candidates = [
+      ...this.missions.getAimTargets(),
+      ...this.monsters.getAimTargets(),
+      ...this.mp.getAimTargets(),
+    ];
+    let bestTarget: { pos: THREE.Vector3; label: string } | null = null;
+    let bestScore = 0.16; // generous ~16% screen cone for super easy aiming!
+    const proj = new THREE.Vector3();
+
+    for (const c of candidates) {
+      const worldDist = muzzle.distanceTo(c.pos);
+      if (worldDist > 52 || worldDist < 0.8) continue;
+      proj.copy(c.pos).project(this.camera);
+      if (proj.z > 1 || proj.z < -1) continue;
+      const ndcDist = Math.hypot(proj.x - xhairNdc.x, proj.y - xhairNdc.y);
+      if (ndcDist < bestScore) {
+        bestScore = ndcDist;
+        bestTarget = c;
+      }
+    }
+
+    if (bestTarget) {
+      this.lockedTargetLabel = bestTarget.label;
+      this.currentAimDir.copy(bestTarget.pos).sub(muzzle).normalize();
+      return;
+    }
+
+    // 2. Free 3D Crosshair Raycast (shoots straight wherever the reticle points!)
+    this.lockedTargetLabel = null;
+    this.aimRaycaster.setFromCamera(xhairNdc, this.camera);
+    const ray = this.aimRaycaster.ray;
+    const aimPoint = new THREE.Vector3();
+    if (ray.direction.y < -0.02) {
+      const tFloor = (1.1 - ray.origin.y) / ray.direction.y;
+      if (tFloor > 2 && tFloor < 65) {
+        aimPoint.copy(ray.origin).addScaledVector(ray.direction, tFloor);
+      } else {
+        aimPoint.copy(ray.origin).addScaledVector(ray.direction, 45);
+      }
+    } else {
+      aimPoint.copy(ray.origin).addScaledVector(ray.direction, 45);
+    }
+    this.currentAimDir.copy(aimPoint).sub(muzzle);
+    if (this.currentAimDir.lengthSq() < 0.01) {
+      this.currentAimDir.set(Math.sin(this.player.facingYaw), 0, Math.cos(this.player.facingYaw));
+    } else {
+      this.currentAimDir.normalize();
+    }
+  }
+
+  private fireEquippedGun(): void {
+    if (!this.equippedGun || this.player.isKnockedOut()) return;
+    this.computeCrosshairAim();
+    // Face aim direction cleanly on foot when firing!
+    if (!this.vehicles.isDriving) {
+      this.player.facingYaw = Math.atan2(this.currentAimDir.x, this.currentAimDir.z);
+    }
+    const powerSkill = this.save.getSkillLevel('power');
+    const baseDmg = this.equippedGun === 'star' ? 3 : 2;
+    const dmg = baseDmg + Math.floor(powerSkill / 2);
+    if (
+      this.gadgets.fireGunBolt(
+        this.player.position,
+        this.currentAimDir,
+        this.equippedGun,
+        dmg,
+        this.audio,
+        this.particles
+      )
+    ) {
+      this.hud.triggerCrosshairRecoil();
+      this.shakeIntensity = Math.max(this.shakeIntensity, this.equippedGun === 'star' ? 0.14 : 0.08);
+    }
+  }
+
   private bindGameplayCallbacks(): void {
     this.input.isModalOpen = () =>
       !this.started || this.shopModal.isOpen || this.gachaModal.isOpen || this.achModal.isOpen || this.helpOpen;
@@ -536,12 +660,12 @@ export class GameEngine {
 
     this.input.onPunch = () => {
       this.audio.unlock();
+      if (this.equippedGun) {
+        this.fireEquippedGun();
+        return;
+      }
       if (this.vehicles.isDriving) {
-        if (this.save.hasItem('water_blaster')) {
-          this.input.onFireWaterBlaster?.();
-        } else {
-          this.audio.playCarHorn();
-        }
+        this.audio.playCarHorn();
         return;
       }
       if (this.input.isSprinting() && this.player.dashCooldown <= 0 && (this.player.stamina >= 22 || this.player.activeForm === 'quicksilver')) {
@@ -654,13 +778,7 @@ export class GameEngine {
     };
 
     this.input.onFireWaterBlaster = () => {
-      this.audio.unlock();
-      if (!this.save.hasItem('water_blaster')) {
-        this.hud.showToast('🔫 ยังไม่มีปืนฉีดน้ำแรงดันสูง! ซื้อได้ที่ร้าน Hero Shop [B] (480 ⭐)', 'alert');
-        return;
-      }
-      const dmg = 2 + Math.floor(this.save.getSkillLevel('power') / 2);
-      this.gadgets.fireWaterBlaster(this.player.position, this.player.facingYaw, dmg, this.audio, this.particles);
+      this.toggleGunMode();
     };
 
     this.input.onDropBanana = () => {
@@ -919,6 +1037,8 @@ export class GameEngine {
     const secondaryPromptEl = document.getElementById('secondary-prompt')!;
     const muteBtn = document.getElementById('btn-mute')!;
     const helpBtn = document.getElementById('btn-help')!;
+    const startHelpBtn = document.getElementById('btn-start-help')!;
+    const helpModalEl = document.getElementById('help-modal')!;
     const closeHelpBtn = document.getElementById('btn-close-help')!;
     const resumeHelpBtn = document.getElementById('btn-resume-help')!;
     const resetSaveBtn = document.getElementById('btn-reset-save')!;
@@ -1116,7 +1236,17 @@ export class GameEngine {
       helpBtn.blur();
       if (this.shopModal.isOpen) this.shopModal.close();
       if (this.gachaModal.isOpen) this.gachaModal.close();
+      if (this.achModal.isOpen) this.achModal.close();
       this.setHelpOpen(!this.helpOpen);
+    });
+
+    startHelpBtn.addEventListener('click', () => {
+      startHelpBtn.blur();
+      this.setHelpOpen(true);
+    });
+
+    helpModalEl.addEventListener('click', (e) => {
+      if (e.target === helpModalEl) this.setHelpOpen(false);
     });
 
     closeHelpBtn.addEventListener('click', () => this.setHelpOpen(false));
@@ -1124,6 +1254,8 @@ export class GameEngine {
 
     resetSaveBtn.addEventListener('click', () => {
       this.save.reset();
+      this.equippedGun = null;
+      this.player.rig.setHeldGun?.(null);
       this.player.syncEquipment(this.save);
       this.syncTownProgression(true);
       this.onScoreUpdated();
@@ -1136,6 +1268,10 @@ export class GameEngine {
   private setHelpOpen(open: boolean): void {
     this.helpOpen = open;
     const modal = document.getElementById('help-modal')!;
+    const resumeBtn = document.getElementById('btn-resume-help');
+    if (resumeBtn) {
+      resumeBtn.textContent = this.started ? 'ลุยต่อเลย!' : 'เข้าใจแล้ว!';
+    }
     modal.classList.toggle('hidden', !open);
   }
 
@@ -1163,6 +1299,13 @@ export class GameEngine {
     this.save.unlockItem(id);
     this.player.syncEquipment(this.save);
     if (id === 'skateboard') this.player.toggleSkateboard(this.save, this.audio);
+    if (id === 'star_blaster') {
+      this.equippedGun = 'star';
+      this.player.rig.setHeldGun?.('star');
+    } else if (id === 'water_blaster' && !this.equippedGun) {
+      this.equippedGun = 'water';
+      this.player.rig.setHeldGun?.('water');
+    }
     this.player.triggerCheer();
     this.audio.playBuy();
     this.particles.spawnCelebration(this.player.position);
@@ -1426,14 +1569,15 @@ export class GameEngine {
         this.vehicles.carSpeed
       );
       this.gadgets.update(dt, this.world.colliders, this.particles, this.audio, {
-        onWaterBoltHit: (pos, damage) => {
-          const hitMon = this.monsters.damageMonsterAt(pos, 1.35, damage, this.player.position, 1, '💦 ฉีดน้ำ!');
+        onGunBoltHit: (pos, damage, kind) => {
+          const hitTag = kind === 'star' ? '🌟 ยิงสตาร์!' : '💦 ฉีดน้ำ!';
+          const hitMon = this.monsters.damageMonsterAt(pos, 1.45, damage, this.player.position, kind === 'star' ? 2 : 1, hitTag);
           if (hitMon) return true;
           const hitEnemy = this.missions.damageEnemyByGadget(pos, damage, this.player);
           if (hitEnemy) return true;
           return this.mp.handlePlayerPunch({
             hitOrigin: pos,
-            radius: 1.3,
+            radius: 1.35,
             damage: 1,
             isHeroGlove: false,
             comboStep: 1,
@@ -1448,6 +1592,12 @@ export class GameEngine {
           return false;
         },
       });
+      if (this.equippedGun) {
+        this.computeCrosshairAim();
+        if (this.input.keys.has('KeyF')) {
+          this.fireEquippedGun();
+        }
+      }
       this.powerUps.update(dt, this.player.position);
       this.race.update(dt, this.player.position, this.save, this.audio, this.particles);
       this.mp.update(
@@ -1481,10 +1631,16 @@ export class GameEngine {
       this.sunLight.target.position.copy(this.player.position);
     }
 
-    const desiredTarget = this.player.position.clone().add(new THREE.Vector3(0, 1.85, 0));
-    this.camLookTarget.lerp(desiredTarget, Math.min(1, dt * 10));
+    const isAimingGun = this.equippedGun !== null && !paused;
+    const desiredTarget = this.player.position.clone().add(new THREE.Vector3(0, isAimingGun ? 2.05 : 1.85, 0));
+    if (isAimingGun) {
+      // Shift camera gently over right shoulder so character head never blocks Crosshair!
+      desiredTarget.x += Math.cos(this.input.cameraYaw) * 0.95;
+      desiredTarget.z -= Math.sin(this.input.cameraYaw) * 0.95;
+    }
+    this.camLookTarget.lerp(desiredTarget, Math.min(1, dt * 11));
 
-    const dist = this.input.cameraDistance;
+    const dist = isAimingGun ? Math.min(this.input.cameraDistance, 9.6) : this.input.cameraDistance;
     const horizDist = Math.cos(this.input.cameraPitch) * dist;
     const vertDist = Math.sin(this.input.cameraPitch) * dist;
     let camX = this.camLookTarget.x + Math.sin(this.input.cameraYaw) * horizDist;
@@ -1500,6 +1656,7 @@ export class GameEngine {
 
     this.camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 14));
     this.camera.lookAt(this.camLookTarget);
+    this.hud.updateCrosshair(isAimingGun, this.lockedTargetLabel);
 
     this.particles.update(dt, this.camera);
 
@@ -1571,7 +1728,8 @@ export class GameEngine {
           shield: this.player.shieldBuffTimer,
           magnet: this.player.magnetBuffTimer,
         },
-        this.vehicles.heroCarRepairCooldown
+        this.vehicles.heroCarRepairCooldown,
+        this.equippedGun
       );
       this.hud.updateMultiplayerBoard(
         this.mp.isOnline(),

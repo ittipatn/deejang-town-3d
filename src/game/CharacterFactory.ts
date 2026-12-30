@@ -30,6 +30,7 @@ export interface SDCharacterRig {
   leftTurboShoe?: THREE.Mesh;
   rightTurboShoe?: THREE.Mesh;
   stopSignProp?: THREE.Group;
+  gunProp?: THREE.Group;
   radarArrow?: THREE.Group;
   carryBag?: THREE.Group;
   skateboard?: THREE.Group;
@@ -42,6 +43,7 @@ export interface SDCharacterRig {
   setDizzy: (active: boolean) => void;
   setHat?: (hat: HatId) => void;
   setHeroFormVisual?: (form: HeroFormId | null) => void;
+  setHeldGun?: (kind: 'water' | 'star' | null) => void;
   animate: (
     dt: number,
     speedRatio: number,
@@ -618,6 +620,9 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
   }
 
   let stopSignProp: THREE.Group | undefined;
+  let gunProp: THREE.Group | undefined;
+  let gunBodyMat: THREE.MeshToonMaterial | undefined;
+  let gunTipMat: THREE.MeshToonMaterial | undefined;
   let carryBag: THREE.Group | undefined;
   if (opts.archetype === 'player') {
     stopSignProp = new THREE.Group();
@@ -632,6 +637,26 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     stopSignProp.position.set(0, -0.35, 0.25);
     stopSignProp.visible = false;
     rightArmData.group.add(stopSignProp);
+
+    // Cute 3D Cartoon Blaster held in right hand when Gun Aim Mode is active!
+    gunProp = new THREE.Group();
+    gunBodyMat = toonMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.25 });
+    gunTipMat = toonMat(0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.65 });
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.16), toonMat(0x334155));
+    grip.position.set(0, -0.1, 0);
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.68), gunBodyMat);
+    barrel.position.set(0, 0.06, 0.22);
+    barrel.castShadow = true;
+    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 0.18, 10), gunTipMat);
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(0, 0.06, 0.58);
+    const tank = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), gunTipMat);
+    tank.position.set(0, 0.21, 0.15);
+    gunProp.add(grip, barrel, muzzle, tank);
+    gunProp.position.set(0, -0.4, 0.12);
+    gunProp.rotation.x = Math.PI / 2;
+    gunProp.visible = false;
+    rightArmData.group.add(gunProp);
 
     carryBag = new THREE.Group();
     const wallet = new THREE.Mesh(
@@ -1080,10 +1105,13 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
       if (!onSkateboard) bodyGroup.rotation.y *= 0.8;
     }
 
-    // Raise right arm when holding Stop Sign or Umbrella!
+    // Raise right arm when holding Stop Sign, Gun Blaster, or Umbrella!
     if (stopSignProp && stopSignProp.visible) {
       rightArmData.group.rotation.x = -2.4;
       rightArmData.group.rotation.z = -0.2;
+    } else if (gunProp && gunProp.visible) {
+      rightArmData.group.rotation.x = -1.55;
+      rightArmData.group.rotation.z = -0.06;
     } else if (umbrella && umbrella.visible) {
       rightArmData.group.rotation.x = -1.25;
       rightArmData.group.rotation.z = -0.15;
@@ -1092,6 +1120,22 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     // Wave Cape (player or boss!)
     if (cape && cape.visible) {
       cape.rotation.x = 0.25 + speedRatio * 0.65 + Math.sin(walkPhase * 1.6) * 0.14;
+    }
+  };
+
+  const setHeldGun = (kind: 'water' | 'star' | null) => {
+    if (!gunProp || !gunBodyMat || !gunTipMat) return;
+    gunProp.visible = kind !== null;
+    if (kind === 'star') {
+      gunBodyMat.color.setHex(0xec4899);
+      gunBodyMat.emissive.setHex(0xbe185d);
+      gunTipMat.color.setHex(0xfde047);
+      gunTipMat.emissive.setHex(0xf59e0b);
+    } else if (kind === 'water') {
+      gunBodyMat.color.setHex(0x38bdf8);
+      gunBodyMat.emissive.setHex(0x0284c7);
+      gunTipMat.color.setHex(0x7dd3fc);
+      gunTipMat.emissive.setHex(0x0ea5e9);
     }
   };
 
@@ -1111,6 +1155,7 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     leftTurboShoe: leftLegData.turboShoe,
     rightTurboShoe: rightLegData.turboShoe,
     stopSignProp,
+    gunProp,
     radarArrow,
     carryBag,
     skateboard,
@@ -1123,6 +1168,7 @@ export function createSDCharacter(opts: SDCharacterOptions): SDCharacterRig {
     setDizzy,
     setHat,
     setHeroFormVisual,
+    setHeldGun,
     animate,
   };
 }

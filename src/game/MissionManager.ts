@@ -51,6 +51,9 @@ interface ActiveThief {
   koTimer: number;
   hitCooldown: number;
   wanderTarget: THREE.Vector3;
+  fleeing: boolean;
+  detourSign: number;
+  smoothDir: THREE.Vector3;
 }
 
 interface BossHazard {
@@ -506,6 +509,9 @@ export class MissionManager {
       koTimer: 0,
       hitCooldown: 0,
       wanderTarget: this.world.safeWalkSpots[Math.floor(Math.random() * this.world.safeWalkSpots.length)].clone(),
+      fleeing: false,
+      detourSign: Math.random() > 0.5 ? 1 : -1,
+      smoothDir: new THREE.Vector3(0, 0, 1),
     };
 
     this.npcs.addSpeech('thief_speech', this.thief.position, `ฮ่าๆ โจร Lv.${tier} จับให้ได้สิ!`, 'danger', 3.5);
@@ -2122,39 +2128,85 @@ export class MissionManager {
     toPlayer.y = 0;
     const distToPlayer = toPlayer.length();
 
-    let moveDir = new THREE.Vector3();
-    const tierSpeedBoost = 1 + (t.tier - 1) * 0.06;
-    let speed = 5.4 * slowMult * tierSpeedBoost;
+    // Hysteresis prevents rapid 180° jitter at the flee distance boundary!
+    if (distToPlayer < 15) t.fleeing = true;
+    else if (distToPlayer > 22) t.fleeing = false;
 
-    if (distToPlayer < 16) {
-      speed = 6.9 * slowMult * tierSpeedBoost;
-      const flee = t.position.clone().sub(player.position).setY(0).normalize();
-      const towardCenter = t.position.clone().multiplyScalar(-1).setY(0).normalize();
-      moveDir.copy(flee).addScaledVector(towardCenter, 0.35).normalize();
+    const desiredDir = new THREE.Vector3();
+    const tierSpeedBoost = 1 + (t.tier - 1) * 0.06;
+    let speed = 5.2 * slowMult * tierSpeedBoost;
+
+    if (t.fleeing) {
+      speed = 6.8 * slowMult * tierSpeedBoost;
+      const flee = t.position.clone().sub(player.position).setY(0);
+      if (flee.lengthSq() < 0.01) flee.set(1, 0, 0);
+      flee.normalize();
+      // Gently steer away from outer map border so thief loops around instead of hugging corners
+      const edgePush = new THREE.Vector3();
+      if (Math.abs(t.position.x) > limit - 12) edgePush.x = -Math.sign(t.position.x) * 0.65;
+      if (Math.abs(t.position.z) > limit - 12) edgePush.z = -Math.sign(t.position.z) * 0.65;
+      desiredDir.copy(flee).add(edgePush).normalize();
     } else {
       const toTarget = t.wanderTarget.clone().sub(t.position).setY(0);
-      if (toTarget.length() < 2.2) {
+      if (toTarget.length() < 2.6) {
         t.wanderTarget.copy(
           this.world.safeWalkSpots[Math.floor(Math.random() * this.world.safeWalkSpots.length)]
         );
       } else {
-        moveDir.copy(toTarget.normalize());
+        desiredDir.copy(toTarget.normalize());
       }
     }
 
-    const nx = t.position.x + moveDir.x * speed * dt;
-    const nz = t.position.z + moveDir.z * speed * dt;
-    if (!collidesWithBoxes(nx, t.position.z, 0.55, colliders)) t.position.x = nx;
-    else t.wanderTarget.set(0, 0, 0);
-    if (!collidesWithBoxes(t.position.x, nz, 0.55, colliders)) t.position.z = nz;
-    else t.wanderTarget.set(0, 0, 0);
+    // Smooth steering direction + obstacle detour (never reset target to fountain (0,0,0)!)
+    if (desiredDir.lengthSq() > 0.01) {
+      t.smoothDir.lerp(desiredDir, Math.min(1, dt * 6.5));
+      if (t.smoothDir.lengthSq() > 0.001) t.smoothDir.normalize();
+    }
 
-    t.position.x = Math.max(-limit, Math.min(limit, t.position.x));
-    t.position.z = Math.max(-limit, Math.min(limit, t.position.z));
-    t.yaw = lerpAngle(t.yaw, Math.atan2(moveDir.x, moveDir.z), Math.min(1, dt * 10));
+    const prevX = t.position.x;
+    const prevZ = t.position.z;
+    const baseAng = Math.atan2(t.smoothDir.x, t.smoothDir.z);
+    const s = t.detourSign;
+    const steerTests = [0, s * 0.65, -s * 0.65, s * 1.35, -s * 1.35, s * 2.1, -s * 2.1];
+    let moved = false;
+
+    for (const off of steerTests) {
+      const ang = baseAng + off;
+      const nx = t.position.x + Math.sin(ang) * speed * dt;
+      const nz = t.position.z + Math.cos(ang) * speed * dt;
+      if (!collidesWithBoxes(nx, nz, 0.58, colliders)) {
+        t.position.x = Math.max(-limit, Math.min(limit, nx));
+        t.position.z = Math.max(-limit, Math.min(limit, nz));
+        if (off !== 0) {
+          t.smoothDir.set(Math.sin(ang), 0, Math.cos(ang));
+          if (!t.fleeing) {
+            t.wanderTarget.copy(
+              this.world.safeWalkSpots[Math.floor(Math.random() * this.world.safeWalkSpots.length)]
+            );
+          }
+        }
+        moved = true;
+        break;
+      }
+    }
+
+    if (!moved) {
+      t.detourSign *= -1;
+      t.wanderTarget.copy(
+        this.world.safeWalkSpots[Math.floor(Math.random() * this.world.safeWalkSpots.length)]
+      );
+    }
+
+    const actualDist = Math.hypot(t.position.x - prevX, t.position.z - prevZ);
+    const actualSpeed = dt > 0.0001 ? actualDist / dt : 0;
+    if (actualDist > 0.002) {
+      const actualAng = Math.atan2(t.position.x - prevX, t.position.z - prevZ);
+      t.yaw = lerpAngle(t.yaw, actualAng, Math.min(1, dt * 8));
+    }
+
     t.rig.root.position.copy(t.position);
     t.rig.root.rotation.y = t.yaw;
-    t.rig.animate(dt, speed / 7.5, t.position.y > 0.1, 0, false);
+    t.rig.animate(dt, Math.min(1.2, actualSpeed / 7.5), t.position.y > 0.1, 0, false);
   }
 
   private updateCrosswalks(dt: number, player: PlayerController, traffic: TrafficManager): void {
@@ -2228,6 +2280,24 @@ export class MissionManager {
         this.cb.onScoreChanged();
       }
     }
+  }
+
+  getAimTargets(): { pos: THREE.Vector3; label: string }[] {
+    const out: { pos: THREE.Vector3; label: string }[] = [];
+    if (this.boss && !this.boss.knockedOut) {
+      const meta = BOSS_TYPE_META[this.boss.bossType];
+      out.push({
+        pos: this.boss.position.clone().add(new THREE.Vector3(0, 1.9, 0)),
+        label: `${meta.icon} ${meta.name} (${this.boss.hp}/${this.boss.maxHp})`,
+      });
+    }
+    if (this.thief && !this.thief.knockedOut) {
+      out.push({
+        pos: this.thief.position.clone().add(new THREE.Vector3(0, 1.2, 0)),
+        label: `🦹‍♂️ โจร Lv.${this.thief.tier} (${this.thief.hp}/${this.thief.maxHp})`,
+      });
+    }
+    return out;
   }
 
   getMinimapBlips(): MinimapBlip[] {

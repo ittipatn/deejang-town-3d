@@ -557,6 +557,16 @@ export class MonsterManager {
     }
   }
 
+  getAimTargets(): { pos: THREE.Vector3; label: string }[] {
+    return this.monsters.map((m) => {
+      const meta = MONSTER_META[m.type];
+      return {
+        pos: m.position.clone().add(new THREE.Vector3(0, m.type === 'golem' ? 1.5 : 1.0, 0)),
+        label: `${meta.icon} ${meta.name} (${m.hp}/${m.maxHp})`,
+      };
+    });
+  }
+
   getMinimapBlips(): MinimapBlip[] {
     const blips: MinimapBlip[] = [];
     for (const m of this.monsters) {

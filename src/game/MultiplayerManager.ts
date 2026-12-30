@@ -640,6 +640,17 @@ export class MultiplayerManager {
     return entries.slice(0, 6);
   }
 
+  getAimTargets(): { pos: THREE.Vector3; label: string }[] {
+    const out: { pos: THREE.Vector3; label: string }[] = [];
+    for (const p of this.peers.values()) {
+      out.push({
+        pos: p.pos.clone().add(new THREE.Vector3(0, 1.2, 0)),
+        label: `👤 ${p.state.name}`,
+      });
+    }
+    return out;
+  }
+
   getMinimapBlips(): MinimapBlip[] {
     const blips: MinimapBlip[] = [];
     for (const p of this.peers.values()) {

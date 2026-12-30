@@ -5,12 +5,15 @@ import { ParticleSystem } from './ParticleSystem';
 import { BoxCollider } from './types';
 import { collidesWithBoxes } from './PlayerController';
 
-interface WaterBolt {
+export type GunKind = 'water' | 'star';
+
+interface GunBolt {
   mesh: THREE.Mesh;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   life: number;
   damage: number;
+  kind: GunKind;
 }
 
 interface BananaPeel {
@@ -20,54 +23,60 @@ interface BananaPeel {
 }
 
 export interface GadgetHitCallbacks {
-  onWaterBoltHit: (pos: THREE.Vector3, damage: number) => boolean;
+  onGunBoltHit: (pos: THREE.Vector3, damage: number, kind: GunKind) => boolean;
   onBananaCheck: (pos: THREE.Vector3, radius: number) => boolean;
 }
 
 export class GadgetManager {
   private scene: THREE.Scene;
-  private bolts: WaterBolt[] = [];
+  private bolts: GunBolt[] = [];
   private peels: BananaPeel[] = [];
 
-  waterCooldown = 0;
+  gunCooldown = 0;
   bananaCooldown = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
   }
 
-  fireWaterBlaster(
+  fireGunBolt(
     origin: THREE.Vector3,
-    yaw: number,
+    aimDir: THREE.Vector3,
+    kind: GunKind,
     damage: number,
     audio: AudioManager,
     particles: ParticleSystem
   ): boolean {
-    if (this.waterCooldown > 0) return false;
-    this.waterCooldown = 0.36;
+    if (this.gunCooldown > 0) return false;
+    this.gunCooldown = kind === 'star' ? 0.22 : 0.32;
 
-    const dir = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
-    const spawnPos = origin.clone().addScaledVector(dir, 1.15);
-    spawnPos.y = Math.max(1.1, origin.y + 1.15);
+    const dir = aimDir.clone().normalize();
+    const spawnPos = origin.clone().add(new THREE.Vector3(0, 1.35, 0)).addScaledVector(dir, 1.15);
 
+    const isStar = kind === 'star';
     const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.32, 10, 8),
-      toonMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.75 })
+      isStar ? new THREE.OctahedronGeometry(0.28, 0) : new THREE.SphereGeometry(0.3, 10, 8),
+      toonMat(isStar ? 0xfde047 : 0x38bdf8, {
+        emissive: isStar ? 0xec4899 : 0x0ea5e9,
+        emissiveIntensity: isStar ? 0.95 : 0.75,
+      })
     );
-    mesh.scale.set(0.85, 0.85, 1.7);
+    mesh.scale.set(0.85, 0.85, isStar ? 2.2 : 1.75);
     mesh.position.copy(spawnPos);
-    mesh.rotation.y = yaw;
+    mesh.lookAt(spawnPos.clone().add(dir));
     this.scene.add(mesh);
 
     this.bolts.push({
       mesh,
       position: spawnPos,
-      velocity: dir.multiplyScalar(34),
-      life: 1.1,
+      velocity: dir.multiplyScalar(isStar ? 50 : 38),
+      life: 1.25,
       damage,
+      kind,
     });
 
-    audio.playDash();
+    if (isStar) audio.playPickup();
+    else audio.playDash();
     particles.spawnDust(spawnPos);
     return true;
   }
@@ -76,7 +85,6 @@ export class GadgetManager {
     if (this.bananaCooldown > 0) return false;
     this.bananaCooldown = 3.0;
 
-    // Limit to 5 active banana peels on the road at once
     if (this.peels.length >= 5) {
       const oldest = this.peels.shift()!;
       this.scene.remove(oldest.mesh);
@@ -119,22 +127,24 @@ export class GadgetManager {
     audio: AudioManager,
     cb: GadgetHitCallbacks
   ): void {
-    if (this.waterCooldown > 0) this.waterCooldown = Math.max(0, this.waterCooldown - dt);
+    if (this.gunCooldown > 0) this.gunCooldown = Math.max(0, this.gunCooldown - dt);
     if (this.bananaCooldown > 0) this.bananaCooldown = Math.max(0, this.bananaCooldown - dt);
 
-    // Update Water Blaster Bolts
+    // Update 3D Crosshair-Aimed Gun Bolts
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
       b.life -= dt;
       b.position.addScaledVector(b.velocity, dt);
       b.mesh.position.copy(b.position);
+      if (b.kind === 'star') b.mesh.rotation.z += dt * 16;
 
-      const hitWall = collidesWithBoxes(b.position.x, b.position.z, 0.35, colliders);
-      const hitTarget = !hitWall && cb.onWaterBoltHit(b.position, b.damage);
+      const hitFloor = b.position.y <= 0.08;
+      const hitWall = !hitFloor && b.position.y < 5.5 && collidesWithBoxes(b.position.x, b.position.z, 0.32, colliders);
+      const hitTarget = !hitFloor && !hitWall && cb.onGunBoltHit(b.position, b.damage, b.kind);
 
-      if (b.life <= 0 || hitWall || hitTarget) {
-        if (hitWall || hitTarget) {
-          particles.spawnHitBurst(b.position, hitTarget);
+      if (b.life <= 0 || hitFloor || hitWall || hitTarget) {
+        if (hitFloor || hitWall || hitTarget) {
+          particles.spawnHitBurst(b.position, hitTarget || b.kind === 'star');
         }
         this.scene.remove(b.mesh);
         this.bolts.splice(i, 1);
